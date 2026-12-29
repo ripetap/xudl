@@ -1,4 +1,4 @@
-@"github.com/xulang-org/xudl/core"
+@"github.com/xu-language/xudl/core"
 
 #time
 
@@ -10,6 +10,11 @@ pub fn ticks_ms() int {
     ms := time.millisecond()
     if ms <= 0 { << 0 }
     << time.now() / ms
+}
+
+pub fn sleep_ns(ns int) {
+    if ns <= 0 { << }
+    time.sleep(ns)
 }
 
 pub fn sleep_ms(ms int) {

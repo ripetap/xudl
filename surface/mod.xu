@@ -1,8 +1,7 @@
-@"github.com/xulang-org/xudl/surface"
+@"github.com/xu-language/xudl/surface"
 
-be #"github.com/xulang-org/xudl/backend"
-core #"github.com/xulang-org/xudl/core"
-win #"github.com/xulang-org/xudl/window"
+core #"github.com/xu-language/xudl/core"
+win #"github.com/xu-language/xudl/window"
 #errors
 
 pub struct SoftwareSurface {
@@ -73,7 +72,7 @@ pub fn (s $&SoftwareSurface) blit_rgba(src &[]u8, src_w int, src_h int, src_rect
 }
 
 pub fn present_rgba(target &win.Window, pixels &[]u8, width int, height int) int {
-    << core.fail_status("surface", be.be_surface_present_rgba(target.id(), pixels, width, height)) >>>
+    << target.raw.present_rgba(pixels, width, height) >>>
 }
 
 pub fn (s &SoftwareSurface) present(target &win.Window) int {
@@ -81,6 +80,6 @@ pub fn (s &SoftwareSurface) present(target &win.Window) int {
 }
 
 pub fn (s &SoftwareSurface) present_dirty(target &win.Window, _dirty &core.Rect) int {
-    // Full frame commit to CALayer/DIB/wl_shm guarantees atomic presentation
+    // Full frame commit via stdlib #window guarantees atomic presentation.
     << present_rgba(target, &s.pixels, s.width, s.height) >>>
 }

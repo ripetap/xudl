@@ -1,0 +1,159 @@
+@"github.com/xu-language/xudl/backend"
+$macos
+
+#ffi
+
+const MACOS_EXT_SLOT = "github.com/xu-language/xudl/backend/macos/ext"
+
+// EX_INIT: 0 = uninit, 1 = initializing, 2 = ready, -1 = CoreAudio unavailable
+const EX_INIT = 0
+const EX_MAIN_FN = 8
+const EX_MAIN_INIT = 16
+const EX_COREAUDIO = 24
+const EX_AO_SIZE = 32
+const EX_AO_DATA = 40
+const EX_SIZE = 48
+
+extern "C" {
+    fn c_pthread_main_np(fn_ptr c_ptr) c_int = dynamic
+    fn c_ao_prop_size(fn_ptr c_ptr, obj u32, addr c_ptr, q_sz u32, q_data c_ptr, out_sz c_ptr) i32 = dynamic
+    fn c_ao_prop_data(fn_ptr c_ptr, obj u32, addr c_ptr, q_sz u32, q_data c_ptr, io_sz c_ptr, out_data c_ptr) i32 = dynamic
+}
+
+fn ext_blob() c_ptr {
+    unsafe { << ffi.process_slot_get_or_alloc(&MACOS_EXT_SLOT, EX_SIZE) }
+}
+
+pub fn be_is_main_thread() bool {
+    unsafe {
+        b := ext_blob()
+        if ffi.is_null(b) { << true }
+        $f := ffi.read_ptr(b, EX_MAIN_FN)
+        if ffi.read_i64(b, EX_MAIN_INIT) == 0 {
+            f = ffi.dlsym_default(&"pthread_main_np")
+            ffi.write_ptr(b, EX_MAIN_FN, f)
+            ffi.write_i64(b, EX_MAIN_INIT, 1)
+        }
+        if ffi.is_null(f) { << true }
+        << c_pthread_main_np(f) != i32(0)
+    }
+}
+
+fn coreaudio_ensure() bool {
+    if !objc_ensure() { << false }
+    unsafe {
+        b := ext_blob()
+        if ffi.is_null(b) { << false }
+        init_ptr := ffi.offset(b, EX_INIT)
+        for _ in 0:50000 {
+            st := atomic_load(init_ptr)
+            if st == 2 { << true }
+            if st == -1 { << false }
+            if st == 0 && atomic_cas(init_ptr, 0, 1) {
+                ca := ffi.dlopen(&"/System/Library/Frameworks/CoreAudio.framework/CoreAudio")
+                ffi.write_ptr(b, EX_COREAUDIO, ca)
+                ao_sz := objc_sym_or_default(ca, &"AudioObjectGetPropertyDataSize")
+                ao_data := objc_sym_or_default(ca, &"AudioObjectGetPropertyData")
+                ffi.write_ptr(b, EX_AO_SIZE, ao_sz)
+                ffi.write_ptr(b, EX_AO_DATA, ao_data)
+                if ffi.is_null(ao_sz) || ffi.is_null(ao_data) {
+                    atomic_store(init_ptr, -1)
+                    << false
+                }
+                atomic_store(init_ptr, 2)
+                << true
+            }
+            sleep_ns(1000)
+        }
+        << false
+    }
+}
+
+pub fn be_audio_list_devices() []AudioDeviceDesc {
+    $out := []AudioDeviceDesc{}
+    if !coreaudio_ensure() { << out }
+    pool := pool_push()
+    unsafe {
+        b := ext_blob()
+        ob := objc_blob()
+        ao_sz := ffi.read_ptr(b, EX_AO_SIZE)
+        ao_data := ffi.read_ptr(b, EX_AO_DATA)
+        cf_rel := ffi.read_ptr(ob, OBJC_OFF_CF_RELEASE)
+        addr := ffi.calloc(16)
+        sz_box := ffi.calloc(8)
+        def_box := ffi.calloc(8)
+        if !ffi.is_null(addr) && !ffi.is_null(sz_box) && !ffi.is_null(def_box) {
+            // kAudioHardwarePropertyDefaultOutputDevice = 'dOut' (0x644f7574), scope 'glob' (0x676c6f62)
+            ffi.write_u32(addr, 0, u32(0x644f7574))
+            ffi.write_u32(addr, 4, u32(0x676c6f62))
+            ffi.write_u32(addr, 8, u32(0))
+            ffi.write_u32(sz_box, 0, u32(4))
+            $def_id := u32(0)
+            if c_ao_prop_data(ao_data, u32(1), addr, u32(0), ffi.null(), sz_box, def_box) == i32(0) {
+                def_id = ffi.read_u32(def_box, 0)
+            }
+
+            // kAudioHardwarePropertyDevices = 'dev#' (0x64657623)
+            ffi.write_u32(addr, 0, u32(0x64657623))
+            ffi.write_u32(sz_box, 0, u32(0))
+            if c_ao_prop_size(ao_sz, u32(1), addr, u32(0), ffi.null(), sz_box) == i32(0) {
+                bytes := int(ffi.read_u32(sz_box, 0))
+                cnt := bytes / 4
+                if cnt > 0 && cnt < 256 {
+                    devs := ffi.calloc(bytes)
+                    if !ffi.is_null(devs) {
+                        if c_ao_prop_data(ao_data, u32(1), addr, u32(0), ffi.null(), sz_box, devs) == i32(0) {
+                            for i in 0:cnt {
+                                did := ffi.read_u32(devs, i * 4)
+                                // Check output stream config: 'slay' (0x736c6179), scope 'outp' (0x6f757470)
+                                ffi.write_u32(addr, 0, u32(0x736c6179))
+                                ffi.write_u32(addr, 4, u32(0x6f757470))
+                                ffi.write_u32(sz_box, 0, u32(0))
+                                $has_out := false
+                                if c_ao_prop_size(ao_sz, did, addr, u32(0), ffi.null(), sz_box) == i32(0) {
+                                    sbytes := int(ffi.read_u32(sz_box, 0))
+                                    if sbytes >= 8 {
+                                        sbuf := ffi.calloc(sbytes)
+                                        if !ffi.is_null(sbuf) {
+                                            if c_ao_prop_data(ao_data, did, addr, u32(0), ffi.null(), sz_box, sbuf) == i32(0) {
+                                                if ffi.read_u32(sbuf, 0) > u32(0) { has_out = true }
+                                            }
+                                            ffi.free(sbuf)
+                                        }
+                                    }
+                                }
+                                if has_out {
+                                    // Name: 'lnam' (0x6c6e616d), scope 'glob' (0x676c6f62)
+                                    ffi.write_u32(addr, 0, u32(0x6c6e616d))
+                                    ffi.write_u32(addr, 4, u32(0x676c6f62))
+                                    ffi.write_u32(sz_box, 0, u32(8))
+                                    $name := "Audio Device " + str(int(did))
+                                    ffi.write_ptr(def_box, 0, ffi.null())
+                                    if c_ao_prop_data(ao_data, did, addr, u32(0), ffi.null(), sz_box, def_box) == i32(0) {
+                                        cfstr := ffi.read_ptr(def_box, 0)
+                                        if !ffi.is_null(cfstr) {
+                                            s := from_ns_string(cfstr)
+                                            if s.len > 0 { name = s }
+                                            if !ffi.is_null(cf_rel) { c_cf_release(cf_rel, cfstr) }
+                                        }
+                                    }
+                                    out.push(AudioDeviceDesc{
+                                        id: str(int(did)),
+                                        name: name,
+                                        is_default: did == def_id
+                                    })
+                                }
+                            }
+                        }
+                        ffi.free(devs)
+                    }
+                }
+            }
+        }
+        if !ffi.is_null(addr) { ffi.free(addr) }
+        if !ffi.is_null(sz_box) { ffi.free(sz_box) }
+        if !ffi.is_null(def_box) { ffi.free(def_box) }
+    }
+    pool_pop(pool)
+    << out
+}

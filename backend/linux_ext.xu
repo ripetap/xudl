@@ -1,0 +1,406 @@
+@"github.com/xu-language/xudl/backend"
+$linux
+
+core #"github.com/xu-language/xudl/core"
+events #"github.com/xu-language/xudl/events"
+#ffi
+#os
+#strconv
+#strings
+
+const LINUX_EXT_SLOT = "github.com/xu-language/xudl/backend/linux/ext"
+
+// Slot layout
+const LX_INIT = 0
+const LX_GETPID = 8
+const LX_GETTID = 16
+const LX_OPEN = 24
+const LX_READ = 32
+const LX_CLOSE = 40
+const LX_IOCTL = 48
+const LX_ERRNO_LOC = 56
+const LX_X11_INIT = 64
+const LX_LIB_X11 = 72
+const LX_XOPEN_DISP = 80
+const LX_XCLOSE_DISP = 88
+const LX_XDEF_SCREEN = 96
+const LX_XDISP_W = 104
+const LX_XDISP_H = 112
+const LX_JS_SLOTS = 120
+const LX_SIZE = 128
+
+// Per-joystick slot (128 bytes x 4 = 512 bytes)
+// 0: fd (i64, -1 = closed)
+// 8: buttons_mask (i64)
+// 16..63: axes[6] (6 x f64)
+// 64..127: name (64 bytes NUL-terminated)
+const JS_COUNT = 4
+const JS_FD = 0
+const JS_BTNS = 8
+const JS_AXES = 16
+const JS_NAME = 64
+const JS_STRIDE = 128
+
+// Linux constants
+const LINUX_O_RDONLY_NONBLOCK = 0x800 // O_RDONLY | O_NONBLOCK across x64/arm64/riscv64/loongarch64
+const LINUX_EAGAIN = 11
+const LINUX_EINTR = 4
+const JSIOCGNAME_64 = 0x80406a13 // _IOC(_IOC_READ, 'j', 0x13, 64)
+const JS_EVENT_BUTTON = 1
+const JS_EVENT_AXIS = 2
+
+extern "C" {
+    fn c_lx_getpid(fp c_ptr) c_int = dynamic
+    fn c_lx_gettid(fp c_ptr) c_int = dynamic
+    fn c_lx_open(fp c_ptr, path c_ptr, flags c_int) c_int = dynamic
+    fn c_lx_read(fp c_ptr, fd c_int, buf c_ptr, n u64) i64 = dynamic
+    fn c_lx_close(fp c_ptr, fd c_int) c_int = dynamic
+    fn c_lx_ioctl(fp c_ptr, fd c_int, req u64, arg c_ptr) c_int = dynamic
+    fn c_lx_errno_loc(fp c_ptr) c_ptr = dynamic
+    fn c_lx_xopen_disp(fp c_ptr, name c_ptr) c_ptr = dynamic
+    fn c_lx_xclose_disp(fp c_ptr, dpy c_ptr) c_int = dynamic
+    fn c_lx_xdef_screen(fp c_ptr, dpy c_ptr) c_int = dynamic
+    fn c_lx_xdisp_dim(fp c_ptr, dpy c_ptr, scr c_int) c_int = dynamic
+}
+
+fn lx_ext_blob() c_ptr {
+    unsafe {
+        b := ffi.process_slot_get_or_alloc(&LINUX_EXT_SLOT, LX_SIZE)
+        if ffi.is_null(b) { << ffi.null() }
+        init_ptr := ffi.offset(b, LX_INIT)
+        for _ in 0:50000 {
+            st := atomic_load(init_ptr)
+            if st == 2 { << b }
+            if st == 0 && atomic_cas(init_ptr, 0, 1) {
+                ffi.write_ptr(b, LX_GETPID, ffi.dlsym_default(&"getpid"))
+                ffi.write_ptr(b, LX_GETTID, ffi.dlsym_default(&"gettid"))
+                ffi.write_ptr(b, LX_OPEN, ffi.dlsym_default(&"open"))
+                ffi.write_ptr(b, LX_READ, ffi.dlsym_default(&"read"))
+                ffi.write_ptr(b, LX_CLOSE, ffi.dlsym_default(&"close"))
+                ffi.write_ptr(b, LX_IOCTL, ffi.dlsym_default(&"ioctl"))
+                ffi.write_ptr(b, LX_ERRNO_LOC, ffi.dlsym_default(&"__errno_location"))
+                js := ffi.calloc(JS_COUNT * JS_STRIDE)
+                if !ffi.is_null(js) {
+                    for i in 0:JS_COUNT {
+                        ffi.write_i64(js, i * JS_STRIDE + JS_FD, -1)
+                    }
+                }
+                ffi.write_ptr(b, LX_JS_SLOTS, js)
+                atomic_store(init_ptr, 2)
+                << b
+            }
+            sleep_ns(1000)
+        }
+        << b
+    }
+}
+
+fn lx_x11_ensure(b c_ptr) bool {
+    if ffi.is_null(b) { << false }
+    unsafe {
+        init_ptr := ffi.offset(b, LX_X11_INIT)
+        for _ in 0:50000 {
+            st := atomic_load(init_ptr)
+            if st == 2 { << true }
+            if st == -1 { << false }
+            if st == 0 && atomic_cas(init_ptr, 0, 1) {
+                $lib := ffi.dlopen(&"libX11.so.6")
+                if ffi.is_null(lib) { lib = ffi.dlopen(&"libX11.so") }
+                ffi.write_ptr(b, LX_LIB_X11, lib)
+                if ffi.is_null(lib) {
+                    atomic_store(init_ptr, -1)
+                    << false
+                }
+                f_open := ffi.dlsym(lib, &"XOpenDisplay")
+                f_close := ffi.dlsym(lib, &"XCloseDisplay")
+                f_scr := ffi.dlsym(lib, &"XDefaultScreen")
+                f_w := ffi.dlsym(lib, &"XDisplayWidth")
+                f_h := ffi.dlsym(lib, &"XDisplayHeight")
+                ffi.write_ptr(b, LX_XOPEN_DISP, f_open)
+                ffi.write_ptr(b, LX_XCLOSE_DISP, f_close)
+                ffi.write_ptr(b, LX_XDEF_SCREEN, f_scr)
+                ffi.write_ptr(b, LX_XDISP_W, f_w)
+                ffi.write_ptr(b, LX_XDISP_H, f_h)
+                if ffi.is_null(f_open) || ffi.is_null(f_close) || ffi.is_null(f_scr) ||
+                   ffi.is_null(f_w) || ffi.is_null(f_h) {
+                    atomic_store(init_ptr, -1)
+                    << false
+                }
+                atomic_store(init_ptr, 2)
+                << true
+            }
+            sleep_ns(1000)
+        }
+        << false
+    }
+}
+
+pub fn be_is_main_thread() bool {
+    b := lx_ext_blob()
+    if ffi.is_null(b) { << true }
+    unsafe {
+        gp := ffi.read_ptr(b, LX_GETPID)
+        gt := ffi.read_ptr(b, LX_GETTID)
+        if ffi.is_null(gp) || ffi.is_null(gt) { << true }
+        << c_lx_gettid(gt) == c_lx_getpid(gp)
+    }
+}
+
+fn trim_ascii(s string) string {
+    $lo := 0
+    $hi := s.len
+    while lo < hi {
+        c := int(s[lo])
+        if c == 32 || c == 9 || c == 13 || c == 10 { lo += 1 } else { <- }
+    }
+    while hi > lo {
+        c := int(s[hi - 1])
+        if c == 32 || c == 9 || c == 13 || c == 10 { hi -= 1 } else { <- }
+    }
+    if lo == 0 && hi == s.len { << s }
+    << s[lo:hi]
+}
+
+fn read_quiet(path string) string {
+    << os.read(path) >>> (_) { << "" }
+}
+
+fn atoi_quiet(s string) int {
+    << strconv.atoi(s) >>> (_) { << -1 }
+}
+
+fn find_substr(s &string, sub string) int {
+    if sub.len == 0 || s.len < sub.len { << -1 }
+    limit := s.len - sub.len + 1
+    for i in 0:limit {
+        $ok := true
+        for j in 0:sub.len {
+            if s[i + j] != sub[j] {
+                ok = false
+                <-
+            }
+        }
+        if ok { << i }
+    }
+    << -1
+}
+
+pub fn be_audio_list_devices() []AudioDeviceDesc {
+    $out := []AudioDeviceDesc{}
+    cards := read_quiet("/proc/asound/cards")
+    if cards.len > 0 {
+        lines := strings.split(&cards, "\n")
+        for i in 0:lines.len {
+            line := trim_ascii(lines[i])
+            if line.len == 0 { -> }
+            // Header lines start with a digit: "0 [PCH ...]: HDA-Intel - HDA Intel PCH"
+            c0 := int(line[0])
+            if c0 >= 48 && c0 <= 57 {
+                $id := str(c0 - 48)
+                $name := line
+                sp := find_substr(&line, " ")
+                if sp > 0 { id = line[0:sp] }
+                dash := find_substr(&line, " - ")
+                if dash >= 0 && dash + 3 < line.len {
+                    name = trim_ascii(line[dash + 3:line.len])
+                }
+                is_def := out.len == 0
+                out.push(AudioDeviceDesc{
+                    id: id,
+                    name: name,
+                    is_default: is_def
+                })
+            }
+        }
+    }
+    if out.len == 0 {
+        out.push(AudioDeviceDesc{id: "default", name: "Linux Default Audio", is_default: true})
+    }
+    << out
+}
+
+fn js_map_button(num int) int {
+    if num >= 0 && num < events.PAD_COUNT { << num }
+    << -1
+}
+
+pub fn be_input_poll_gamepads() []GamepadSnapshot {
+    $out := []GamepadSnapshot{}
+    b := lx_ext_blob()
+    if ffi.is_null(b) { << out }
+    unsafe {
+        f_open := ffi.read_ptr(b, LX_OPEN)
+        f_read := ffi.read_ptr(b, LX_READ)
+        f_close := ffi.read_ptr(b, LX_CLOSE)
+        f_ioctl := ffi.read_ptr(b, LX_IOCTL)
+        f_errno := ffi.read_ptr(b, LX_ERRNO_LOC)
+        js := ffi.read_ptr(b, LX_JS_SLOTS)
+        if ffi.is_null(f_open) || ffi.is_null(f_read) || ffi.is_null(f_close) || ffi.is_null(js) {
+            << out
+        }
+        ev := ffi.calloc(8)
+        if ffi.is_null(ev) { << out }
+
+        for i in 0:JS_COUNT {
+            base := i * JS_STRIDE
+            $fd := ffi.read_i64(js, base + JS_FD)
+            if fd < 0 {
+                path := "/dev/input/js" + str(i)
+                cp := ffi.cstring(&path)
+                if !ffi.is_null(cp) {
+                    nfd := int(c_lx_open(f_open, cp, i32(LINUX_O_RDONLY_NONBLOCK)))
+                    ffi.free(cp)
+                    if nfd >= 0 {
+                        fd = nfd
+                        ffi.write_i64(js, base + JS_FD, fd)
+                        ffi.write_i64(js, base + JS_BTNS, 0)
+                        for ai in 0:6 { ffi.write_f64(js, base + JS_AXES + ai * 8, 0.0) }
+                        nbuf := ffi.offset(js, base + JS_NAME)
+                        ffi.memset(nbuf, 0, 64)
+                        if !ffi.is_null(f_ioctl) {
+                            _ := c_lx_ioctl(f_ioctl, i32(fd), u64(JSIOCGNAME_64), nbuf)
+                        }
+                        ffi.write_u8(nbuf, 63, u8(0))
+                    }
+                }
+            }
+            if fd < 0 { -> }
+
+            // Drain pending 8-byte struct js_event packets
+            $closed := false
+            for _ in 0:64 {
+                n := int(c_lx_read(f_read, i32(fd), ev, u64(8)))
+                if n == 8 {
+                    val := int(ffi.read_i16(ev, 4))
+                    etype := int(ffi.read_u8(ev, 6)) & 0x7F
+                    num := int(ffi.read_u8(ev, 7))
+                    if etype == JS_EVENT_BUTTON {
+                        pbtn := js_map_button(num)
+                        if pbtn >= 0 {
+                            $mask := ffi.read_i64(js, base + JS_BTNS)
+                            bit := 1 << pbtn
+                            if val != 0 { mask = mask | bit } else { mask = mask & ~bit }
+                            ffi.write_i64(js, base + JS_BTNS, mask)
+                        }
+                    } else if etype == JS_EVENT_AXIS && num >= 0 && num < 6 {
+                        norm := core.clamp_f64(f64(val) / 32767.0, -1.0, 1.0)
+                        ffi.write_f64(js, base + JS_AXES + num * 8, norm)
+                    }
+                } else if n == 0 {
+                    closed = true
+                    <-
+                } else {
+                    if !ffi.is_null(f_errno) {
+                        ep := c_lx_errno_loc(f_errno)
+                        if !ffi.is_null(ep) {
+                            en := int(ffi.read_i32(ep, 0))
+                            if en != LINUX_EAGAIN && en != LINUX_EINTR { closed = true }
+                        }
+                    }
+                    <-
+                }
+            }
+            if closed {
+                _ := c_lx_close(f_close, i32(fd))
+                ffi.write_i64(js, base + JS_FD, -1)
+                ->
+            }
+
+            $name := ffi.string_n(ffi.offset(js, base + JS_NAME), 63)
+            if name.len == 0 { name = "Linux Joystick " + str(i) }
+            $axes := [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+            for ai in 0:6 { axes[ai] = ffi.read_f64(js, base + JS_AXES + ai * 8) }
+            out.push(GamepadSnapshot{
+                id: i + 1,
+                connected: true,
+                name: name,
+                buttons_mask: ffi.read_i64(js, base + JS_BTNS),
+                axes: axes
+            })
+        }
+        ffi.free(ev)
+    }
+    << out
+}
+
+pub fn be_input_gamepad_rumble(_id int, _low f64, _high f64, _duration_ms int) int {
+    << core.set_error("Linux evdev FF rumble requires write access to /dev/input/event*")
+}
+
+pub fn be_sys_displays() []DisplayDesc {
+    b := lx_ext_blob()
+    if lx_x11_ensure(b) {
+        unsafe {
+            dpy := c_lx_xopen_disp(ffi.read_ptr(b, LX_XOPEN_DISP), ffi.null())
+            if !ffi.is_null(dpy) {
+                scr := c_lx_xdef_screen(ffi.read_ptr(b, LX_XDEF_SCREEN), dpy)
+                w := int(c_lx_xdisp_dim(ffi.read_ptr(b, LX_XDISP_W), dpy, scr))
+                h := int(c_lx_xdisp_dim(ffi.read_ptr(b, LX_XDISP_H), dpy, scr))
+                _ := c_lx_xclose_disp(ffi.read_ptr(b, LX_XCLOSE_DISP), dpy)
+                if w > 0 && h > 0 {
+                    << [DisplayDesc{
+                        id: 1, name: "X11 Screen 0",
+                        x: 0, y: 0, width: w, height: h,
+                        work_x: 0, work_y: 0, work_width: w, work_height: h,
+                        scale: 1.0, primary: true
+                    }]
+                }
+            }
+        }
+    }
+    << [DisplayDesc{
+        id: 1, name: "Linux Default Display",
+        x: 0, y: 0, width: 1920, height: 1080,
+        work_x: 0, work_y: 0, work_width: 1920, work_height: 1080,
+        scale: 1.0, primary: true
+    }]
+}
+
+pub fn be_sys_power_info() PowerSnapshot {
+    $snap := PowerSnapshot{state: POWER_NO_BATTERY, percent: -1, seconds_left: -1}
+    bats := &["/sys/class/power_supply/BAT0", "/sys/class/power_supply/BAT1"]
+    for i in 0:bats.len {
+        cap_txt := trim_ascii(read_quiet(bats[i] + "/capacity"))
+        if cap_txt.len == 0 { -> }
+        pct := atoi_quiet(cap_txt)
+        if pct >= 0 && pct <= 100 { snap.percent = pct }
+        st_txt := trim_ascii(read_quiet(bats[i] + "/status"))
+        if st_txt == "Charging" {
+            snap.state = POWER_CHARGING
+        } else if st_txt == "Full" || st_txt == "Not charging" {
+            snap.state = POWER_CHARGED
+        } else if st_txt == "Discharging" {
+            snap.state = POWER_ON_BATTERY
+        } else {
+            snap.state = POWER_UNKNOWN
+        }
+        << snap
+    }
+    << snap
+}
+
+pub fn be_sys_theme() int {
+    gtk := os.getenv("GTK_THEME")
+    if strings.contains(&gtk, "dark") || strings.contains(&gtk, "Dark") { << THEME_DARK }
+    << THEME_LIGHT
+}
+
+pub fn be_sys_locale() string {
+    $loc := os.getenv("LC_ALL")
+    if loc.len == 0 { loc = os.getenv("LC_MESSAGES") }
+    if loc.len == 0 { loc = os.getenv("LANG") }
+    if loc.len > 0 { << loc }
+    << "en_US.UTF-8"
+}
+
+pub fn be_sys_message_box(_desc &MessageBoxDesc) int {
+    << core.set_error("Linux message_box requires zenity/kdialog portal")
+}
+
+pub fn be_sys_file_dialog(_desc &FileDialogDesc) []string {
+    << []string{}
+}
+
+pub fn be_sys_open_url(_url string) int {
+    << core.set_error("Linux open_url requires xdg-open")
+}

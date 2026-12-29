@@ -1,4 +1,4 @@
-@"github.com/xulang-org/xudl/events"
+@"github.com/xu-language/xudl/events"
 
 pub const KEY_COUNT = 232
 pub const KEY_UNKNOWN = 0

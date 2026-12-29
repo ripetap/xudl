@@ -1,0 +1,72 @@
+@"github.com/xu-language/xudl/backend"
+$xuos
+
+#core/arch
+#ffi
+core #"github.com/xu-language/xudl/core"
+
+// Ring-3 XuOS native OS extensions (zero dynamic linking).
+// Core windowing, framebuffer surface, and audio live in Xu stdlib #internal/platform.
+
+const XU_SYS_LOCALE_GET = 0x03000071u64
+const XUOS_ERR_BASE = 0xFFFFFFFFFFFFF000u64
+
+pub fn be_is_main_thread() bool {
+    << true
+}
+
+pub fn be_audio_list_devices() []AudioDeviceDesc {
+    << [AudioDeviceDesc{id: "xuos-default", name: "XuOS Ring-3 Audio", is_default: true}]
+}
+
+pub fn be_input_poll_gamepads() []GamepadSnapshot {
+    << []GamepadSnapshot{}
+}
+
+pub fn be_input_gamepad_rumble(_id int, _low f64, _high f64, _duration_ms int) int {
+    << core.set_error("gamepad rumble unsupported on xuos")
+}
+
+pub fn be_sys_displays() []DisplayDesc {
+    << [DisplayDesc{
+        id: 1, name: "XuOS Framebuffer",
+        x: 0, y: 0, width: 1024, height: 768,
+        work_x: 0, work_y: 0, work_width: 1024, work_height: 768,
+        scale: 1.0, primary: true
+    }]
+}
+
+pub fn be_sys_power_info() PowerSnapshot {
+    << PowerSnapshot{state: POWER_UNKNOWN, percent: -1, seconds_left: -1}
+}
+
+pub fn be_sys_theme() int {
+    << THEME_DARK
+}
+
+pub fn be_sys_locale() string {
+    unsafe {
+        buf := ffi.calloc(16)
+        if ffi.is_null(buf) { << "en-US" }
+        rc := arch.syscall2(XU_SYS_LOCALE_GET, u64(ffi.addr(buf)), u64(16))
+        if rc >= XUOS_ERR_BASE || rc == u64(0) || rc > u64(16) {
+            ffi.free(buf)
+            << "en-US"
+        }
+        out := ffi.string_n(buf, int(rc))
+        ffi.free(buf)
+        << out
+    }
+}
+
+pub fn be_sys_message_box(_desc &MessageBoxDesc) int {
+    << core.set_error("native message_box unsupported on xuos")
+}
+
+pub fn be_sys_file_dialog(_desc &FileDialogDesc) []string {
+    << []string{}
+}
+
+pub fn be_sys_open_url(_url string) int {
+    << core.set_error("open_url unsupported on xuos")
+}

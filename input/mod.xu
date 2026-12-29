@@ -1,8 +1,8 @@
-@"github.com/xulang-org/xudl/input"
+@"github.com/xu-language/xudl/input"
 
-be #"github.com/xulang-org/xudl/backend"
-core #"github.com/xulang-org/xudl/core"
-events #"github.com/xulang-org/xudl/events"
+be #"github.com/xu-language/xudl/backend"
+core #"github.com/xu-language/xudl/core"
+events #"github.com/xu-language/xudl/events"
 
 pub struct GamepadState {
     pub id int
@@ -16,13 +16,15 @@ pub fn poll_gamepads() []GamepadState {
     raw := be.be_input_poll_gamepads()
     $out := []GamepadState{}
     for i in 0:raw.len {
+        g := &raw[i]
         $ax := []f64{}
-        for j in 0:raw[i].axes.len { ax.push(raw[i].axes[j]) }
+        ax.reserve(g.axes.len)
+        for j in 0:g.axes.len { ax.push(g.axes[j]) }
         out.push(GamepadState{
-            id: raw[i].id,
-            connected: raw[i].connected,
-            name: raw[i].name + "",
-            buttons_mask: raw[i].buttons_mask,
+            id: g.id,
+            connected: g.connected,
+            name: g.name + "",
+            buttons_mask: g.buttons_mask,
             axes: ax
         })
     }

@@ -1,28 +1,23 @@
-@"github.com/xulang-org/xudl/app"
+@"github.com/xu-language/xudl/app"
 
-be #"github.com/xulang-org/xudl/backend"
-core #"github.com/xulang-org/xudl/core"
-win #"github.com/xulang-org/xudl/window"
-
-pub struct AppConfig {
-    pub target_fps int
-}
+be #"github.com/xu-language/xudl/backend"
+core #"github.com/xu-language/xudl/core"
+win #"github.com/xu-language/xudl/window"
 
 pub fn is_main_thread() bool {
     << be.be_is_main_thread()
 }
 
+// Pumps window events, advances the frame pacer, and sleeps with nanosecond
+// precision for the remainder of the target frame interval.
 pub fn pump_and_pace(pacer $&core.FramePacer, target_fps int) f64 {
-    _ := win.pump() >>> (err) {
-        _ := err
-        << 0.0
-    }
+    _ := win.pump() >>>
     dt := pacer.tick()
     if target_fps > 0 {
-        frame_ms := 1000 / target_fps
-        elapsed_ms := int(dt * 1000.0)
-        if elapsed_ms < frame_ms {
-            core.sleep_ms(frame_ms - elapsed_ms)
+        target_ns := 1000000000 / target_fps
+        elapsed_ns := int(dt * 1000000000.0)
+        if elapsed_ns < target_ns {
+            core.sleep_ns(target_ns - elapsed_ns)
         }
     }
     << dt

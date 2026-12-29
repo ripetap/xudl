@@ -1,12 +1,13 @@
-@"github.com/xulang-org/xudl/backend"
+@"github.com/xu-language/xudl/backend"
 $macos
 
-core #"github.com/xulang-org/xudl/core"
-events #"github.com/xulang-org/xudl/events"
+core #"github.com/xu-language/xudl/core"
+events #"github.com/xu-language/xudl/events"
 #ffi
 
-const MACOS_INPUT_SLOT = "github.com/xulang-org/xudl/backend/macos/input"
+const MACOS_INPUT_SLOT = "github.com/xu-language/xudl/backend/macos/input"
 
+// IB_INIT: 0 = uninit, 1 = initializing, 2 = ready, -1 = unavailable
 const IB_INIT = 0
 const IB_GC_FW = 8
 const IB_SIZE = 32
@@ -22,11 +23,24 @@ fn gc_ensure() bool {
     unsafe {
         b := input_blob()
         if ffi.is_null(b) { << false }
-        if ffi.read_i64(b, IB_INIT) != 0 { << true }
-        fw := ffi.dlopen(&"/System/Library/Frameworks/GameController.framework/GameController")
-        ffi.write_ptr(b, IB_GC_FW, fw)
-        ffi.write_i64(b, IB_INIT, 1)
-        << !ffi.is_null(fw)
+        init_ptr := ffi.offset(b, IB_INIT)
+        for _ in 0:50000 {
+            st := atomic_load(init_ptr)
+            if st == 2 { << true }
+            if st == -1 { << false }
+            if st == 0 && atomic_cas(init_ptr, 0, 1) {
+                fw := ffi.dlopen(&"/System/Library/Frameworks/GameController.framework/GameController")
+                ffi.write_ptr(b, IB_GC_FW, fw)
+                if ffi.is_null(fw) {
+                    atomic_store(init_ptr, -1)
+                    << false
+                }
+                atomic_store(init_ptr, 2)
+                << true
+            }
+            sleep_ns(1000)
+        }
+        << false
     }
 }
 
@@ -38,16 +52,13 @@ fn btn_pressed(gp c_ptr, sel string) bool {
 
 fn axis_val(axis c_ptr) f64 {
     if ffi.is_null(axis) { << 0.0 }
-    unsafe { << f64(c_msg_f32_0(msg_send_fpret_fn(), axis, objc_sel("value"))) }
+    // On both arm64 and x86_64 macOS ABI, float returns in xmm0/s0 via objc_msgSend.
+    unsafe { << f64(c_msg_f32_0(msg_send_fn(), axis, objc_sel("value"))) }
 }
 
 pub fn be_input_poll_gamepads() []GamepadSnapshot {
     $out := []GamepadSnapshot{}
     if !gc_ensure() { << out }
-    unsafe {
-        b := input_blob()
-        if ffi.is_null(ffi.read_ptr(b, IB_GC_FW)) { << out }
-    }
     pool := pool_push()
     cls := objc_cls("GCController")
     if !ffi.is_null(cls) {
@@ -71,6 +82,9 @@ pub fn be_input_poll_gamepads() []GamepadSnapshot {
                     if btn_pressed(gp, "rightShoulder") { mask = mask | (1 << events.PAD_RIGHT_SHOULDER) }
                     if btn_pressed(gp, "buttonMenu") { mask = mask | (1 << events.PAD_START) }
                     if btn_pressed(gp, "buttonOptions") { mask = mask | (1 << events.PAD_BACK) }
+                    if msg_u8_1p(gp, "respondsToSelector:", objc_sel("buttonHome")) {
+                        if btn_pressed(gp, "buttonHome") { mask = mask | (1 << events.PAD_GUIDE) }
+                    }
                     if btn_pressed(gp, "leftThumbstickButton") { mask = mask | (1 << events.PAD_LEFT_STICK) }
                     if btn_pressed(gp, "rightThumbstickButton") { mask = mask | (1 << events.PAD_RIGHT_STICK) }
                     dpad := msg0(gp, "dpad")

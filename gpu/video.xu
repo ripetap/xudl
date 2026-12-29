@@ -1,77 +1,145 @@
-@"github.com/xulang-org/xudl/gpu"
+@"github.com/xu-language/xudl/gpu"
 
-be #"github.com/xulang-org/xudl/backend"
+// Video plane descriptors, 3D LUT helpers, and headless compute capability
+// probing built directly on Xu stdlib #gpu and #gpu/video.
+
+std_gpu #gpu
+std_video #gpu/video
 #errors
 
-pub const EXT_NONE = 0
-pub const EXT_IOSURFACE = 1
-pub const EXT_DMABUF = 2
-pub const EXT_D3D12_RESOURCE = 3
+pub const PIXEL_NV12 = std_video.PIXEL_NV12
+pub const PIXEL_P010 = std_video.PIXEL_P010
+pub const PIXEL_YUV420P = std_video.PIXEL_YUV420P
+pub const PIXEL_YUV420P10 = std_video.PIXEL_YUV420P10
+pub const PIXEL_BGRA8 = std_video.PIXEL_BGRA8
+pub const PIXEL_RGBA16F = std_video.PIXEL_RGBA16F
 
-pub const VIDEO_FMT_NV12 = 1
-pub const VIDEO_FMT_P010 = 2
+pub const EXT_NONE = std_video.EXT_NONE
+pub const EXT_IOSURFACE = std_video.EXT_IOSURFACE
+pub const EXT_DMABUF = std_video.EXT_DMABUF
+pub const EXT_D3D12_RESOURCE = std_video.EXT_D3D12_RESOURCE
 
-pub struct ExternalImportCaps {
-    pub backend int
-    pub native_kind int
-    pub supports_iosurface bool
-    pub supports_dmabuf bool
-    pub supports_d3d12 bool
+pub struct ComputeCaps {
+    pub available bool
+    pub headless bool
+    pub backend_id string
+    pub shader_formats int
+    pub supports_nv12_storage bool
+    pub supports_p010_storage bool
+    pub supports_lut3d_rgba16f bool
+    pub supports_lut3d_rgba8 bool
+    pub external_surface_kind string
     pub zero_copy_native bool
     pub staged_import bool
 }
 
-pub struct VideoPlaneDesc {
-    pub format int
-    pub width int
-    pub height int
-    pub bytes_per_row int
+fn backend_label(b int) string {
+    if b == METAL { << "metal" }
+    if b == VULKAN { << "vulkan" }
+    if b == D3D12 { << "d3d12" }
+    << "unknown"
 }
 
-pub fn nv12_plane_descs(width int, height int) []VideoPlaneDesc {
+fn empty_compute_caps() ComputeCaps {
+    << ComputeCaps{
+        available: false,
+        headless: true,
+        backend_id: "none",
+        shader_formats: 0,
+        supports_nv12_storage: false,
+        supports_p010_storage: false,
+        supports_lut3d_rgba16f: false,
+        supports_lut3d_rgba8: false,
+        external_surface_kind: "none",
+        zero_copy_native: false,
+        staged_import: false
+    }
+}
+
+pub fn describe_video(pixel_format int, width int, height int) std_video.VideoSurfaceDesc {
+    << std_video.describe(pixel_format, width, height) >>>
+}
+
+pub fn nv12_plane_descs(width int, height int) []std_video.PlaneDesc {
     if width < 2 || height < 2 || (width % 2) != 0 || (height % 2) != 0 {
         >> errors.new("gpu: NV12 dimensions must be even and >= 2")
     }
-    << [
-        VideoPlaneDesc{format: R8_UNORM, width: width, height: height, bytes_per_row: width},
-        VideoPlaneDesc{format: RG8_UNORM, width: width / 2, height: height / 2, bytes_per_row: width}
-    ]
+    desc := std_video.describe(PIXEL_NV12, width, height) >>>
+    $out := []std_video.PlaneDesc{}
+    for i in 0:desc.planes.len {
+        p := &desc.planes[i]
+        out.push(std_video.PlaneDesc{index: p.index, gpu_format: p.gpu_format, width: p.width, height: p.height, bytes_per_pixel: p.bytes_per_pixel})
+    }
+    << out
 }
 
-pub fn p010_plane_descs(width int, height int) []VideoPlaneDesc {
+pub fn p010_plane_descs(width int, height int) []std_video.PlaneDesc {
     if width < 2 || height < 2 || (width % 2) != 0 || (height % 2) != 0 {
         >> errors.new("gpu: P010 dimensions must be even and >= 2")
     }
-    << [
-        VideoPlaneDesc{format: R16_UNORM, width: width, height: height, bytes_per_row: width * 2},
-        VideoPlaneDesc{format: RG16_UNORM, width: width / 2, height: height / 2, bytes_per_row: width * 2}
-    ]
+    desc := std_video.describe(PIXEL_P010, width, height) >>>
+    $out := []std_video.PlaneDesc{}
+    for i in 0:desc.planes.len {
+        p := &desc.planes[i]
+        out.push(std_video.PlaneDesc{index: p.index, gpu_format: p.gpu_format, width: p.width, height: p.height, bytes_per_pixel: p.bytes_per_pixel})
+    }
+    << out
 }
 
-pub fn (d &Device) external_surface_caps() ExternalImportCaps {
-    backend := d.backend() >>>
-    os_id := xu_target_os()
-    $kind := EXT_NONE
-    $has_io := false
-    $has_dma := false
-    $has_d3d := false
-    if backend == be.GPU_BACKEND_METAL && os_id == 0 {
-        kind = EXT_IOSURFACE
-        has_io = true
-    } else if backend == be.GPU_BACKEND_VULKAN && os_id == 1 {
-        kind = EXT_DMABUF
-        has_dma = true
-    } else if backend == be.GPU_BACKEND_D3D12 && os_id == 2 {
-        kind = EXT_D3D12_RESOURCE
-        has_d3d = true
+pub fn create_lut3d_rgba8(dev &std_gpu.Device, size int) std_gpu.Texture3D {
+    << dev.texture_3d(std_gpu.Texture3DDesc{
+        format: RGBA8_UNORM,
+        width: size,
+        height: size,
+        depth: size,
+        levels: 1,
+        usage: TEX_SAMPLED
+    }) >>>
+}
+
+pub fn create_lut3d_rgba16f(dev &std_gpu.Device, size int) std_gpu.Texture3D {
+    << dev.texture_3d(std_gpu.Texture3DDesc{
+        format: RGBA16_FLOAT,
+        width: size,
+        height: size,
+        depth: size,
+        levels: 1,
+        usage: TEX_SAMPLED
+    }) >>>
+}
+
+pub fn create_video_planes(dev &std_gpu.Device, desc &std_video.VideoSurfaceDesc, usage int) []std_gpu.Texture {
+    << dev.create_video_planes(desc, usage) >>>
+}
+
+fn probe_compute_caps_inner() ComputeCaps {
+    opts := headless_options(AUTO, 0)
+    if !is_headless_available(opts) { << empty_compute_caps() }
+    $dev := open_headless(opts) >>>
+    b := dev.backend() >>>
+    fmts := dev.shader_formats() >>>
+    ext := dev.external_surface_caps() >>>
+    rw := TEX_COMPUTE_STORAGE_WRITE | TEX_SAMPLED
+    nv12_ok := dev.supports_texture_2d(R8_UNORM, rw) && dev.supports_texture_2d(RG8_UNORM, rw)
+    p010_ok := dev.supports_texture_2d(R16_UNORM, rw) && dev.supports_texture_2d(RG16_UNORM, rw)
+    lut16f_ok := dev.supports_texture_3d(RGBA16_FLOAT, TEX_SAMPLED)
+    lut8_ok := dev.supports_texture_3d(RGBA8_UNORM, TEX_SAMPLED)
+    _ := dev.close()
+    << ComputeCaps{
+        available: true,
+        headless: true,
+        backend_id: backend_label(b),
+        shader_formats: fmts,
+        supports_nv12_storage: nv12_ok,
+        supports_p010_storage: p010_ok,
+        supports_lut3d_rgba16f: lut16f_ok,
+        supports_lut3d_rgba8: lut8_ok,
+        external_surface_kind: std_video.kind_name(ext.native_kind),
+        zero_copy_native: ext.zero_copy_native,
+        staged_import: ext.staged_import
     }
-    << ExternalImportCaps{
-        backend: backend,
-        native_kind: kind,
-        supports_iosurface: has_io,
-        supports_dmabuf: has_dma,
-        supports_d3d12: has_d3d,
-        zero_copy_native: has_io || has_dma || has_d3d,
-        staged_import: true
-    }
+}
+
+pub fn probe_compute_caps() ComputeCaps {
+    << probe_compute_caps_inner() >>> (_) { << empty_compute_caps() }
 }

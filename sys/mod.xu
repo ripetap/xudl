@@ -1,7 +1,7 @@
-@"github.com/xulang-org/xudl/sys"
+@"github.com/xu-language/xudl/sys"
 
-be #"github.com/xulang-org/xudl/backend"
-core #"github.com/xulang-org/xudl/core"
+be #"github.com/xu-language/xudl/backend"
+core #"github.com/xu-language/xudl/core"
 
 pub const THEME_UNKNOWN = be.THEME_UNKNOWN
 pub const THEME_LIGHT = be.THEME_LIGHT
@@ -13,9 +13,9 @@ pub const POWER_NO_BATTERY = be.POWER_NO_BATTERY
 pub const POWER_CHARGING = be.POWER_CHARGING
 pub const POWER_CHARGED = be.POWER_CHARGED
 
-pub const MSG_INFO = 0
-pub const MSG_WARNING = 1
-pub const MSG_ERROR = 2
+pub const MSG_INFO = be.MSG_INFO
+pub const MSG_WARNING = be.MSG_WARNING
+pub const MSG_ERROR = be.MSG_ERROR
 
 pub struct DisplayInfo {
     pub id int

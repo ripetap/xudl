@@ -1,4 +1,4 @@
-@"github.com/xulang-org/xudl/core"
+@"github.com/xu-language/xudl/core"
 
 pub struct Point {
     pub x int

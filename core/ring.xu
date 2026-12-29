@@ -1,4 +1,4 @@
-@"github.com/xulang-org/xudl/core"
+@"github.com/xu-language/xudl/core"
 
 // Lock-free C-heap SPSC byte/sample ring buffer.
 // Safe for real-time OS audio callbacks: spsc_read_into performs zero Xu heap
@@ -90,7 +90,7 @@ pub fn spsc_set_gain(p c_ptr, gain f64) {
         if ffi.is_null(p) { << }
         $g := gain
         if g < 0.0 { g = 0.0 }
-        if g > 4.0 { g = 4.0 }
+        if g > 16.0 { g = 16.0 }
         atomic_store(ffi.offset(p, RING_OFF_GAIN), ffi.f32_to_bits(f32(g)))
     }
 }
@@ -126,19 +126,25 @@ pub fn spsc_clear(p c_ptr) {
 pub fn spsc_discard_bytes(p c_ptr, byte_count int) int {
     unsafe {
         if ffi.is_null(p) || byte_count <= 0 { << 0 }
-        r := atomic_load(ffi.offset(p, RING_OFF_READ))
-        w := atomic_load(ffi.offset(p, RING_OFF_WRITE))
-        avail := w - r
-        if avail <= 0 { << 0 }
-        $to_drop := byte_count
-        if to_drop > avail { to_drop = avail }
+        read_ptr := ffi.offset(p, RING_OFF_READ)
+        write_ptr := ffi.offset(p, RING_OFF_WRITE)
         fb := ffi.read_i64(p, RING_OFF_FRAME_BYTES)
-        if fb > 1 && fb != 0 {
-            to_drop = (to_drop / fb) * fb
+        $tries := 0
+        while tries < 16 {
+            r := atomic_load(read_ptr)
+            w := atomic_load(write_ptr)
+            avail := w - r
+            if avail <= 0 { << 0 }
+            $to_drop := byte_count
+            if to_drop > avail { to_drop = avail }
+            if fb > 1 && fb != 0 {
+                to_drop = (to_drop / fb) * fb
+            }
+            if to_drop <= 0 { << 0 }
+            if atomic_cas(read_ptr, r, r + to_drop) { << to_drop }
+            tries += 1
         }
-        if to_drop <= 0 { << 0 }
-        atomic_store(ffi.offset(p, RING_OFF_READ), r + to_drop)
-        << to_drop
+        << 0
     }
 }
 
@@ -155,7 +161,6 @@ pub fn spsc_write_bytes(p c_ptr, src c_ptr, len int) int {
         w := atomic_load(ffi.offset(p, RING_OFF_WRITE))
         used := w - r
         if used < 0 {
-            atomic_store(ffi.offset(p, RING_OFF_READ), w)
             << 0
         }
         $avail := cap - used

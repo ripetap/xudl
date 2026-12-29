@@ -1,4 +1,4 @@
-@"github.com/xulang-org/xudl/core"
+@"github.com/xu-language/xudl/core"
 
 #errors
 
@@ -50,9 +50,8 @@ pub fn blit_rect_rgba8(
     if src_rect.width <= 0 || src_rect.height <= 0 || dst_rect.width <= 0 || dst_rect.height <= 0 {
         << 0
     }
-    clipped_src := rect_intersect(src_rect, &Rect{x: 0, y: 0, width: src_w, height: src_h})
     clipped_dst := rect_intersect(dst_rect, &Rect{x: 0, y: 0, width: dst_w, height: dst_h})
-    if rect_empty(&clipped_src) || rect_empty(&clipped_dst) {
+    if rect_empty(&clipped_dst) {
         << 0
     }
 

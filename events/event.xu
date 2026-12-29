@@ -1,6 +1,7 @@
-@"github.com/xulang-org/xudl/events"
+@"github.com/xu-language/xudl/events"
 
 #unicode/utf8
+std_ev #window/events
 
 pub const EVENT_NONE = 0
 pub const EVENT_CLOSE_REQUESTED = 1
@@ -118,8 +119,38 @@ pub fn empty() Event {
     }
 }
 
+pub fn from_stdlib(ev &std_ev.Event) Event {
+    << Event{
+        kind: ev.kind,
+        window_id: ev.window_id,
+        timestamp_ns: ev.timestamp_ns,
+        device_id: ev.device_id,
+        physical_key: ev.physical_key,
+        logical_key: ev.logical_key,
+        modifiers: ev.modifiers,
+        repeated: ev.repeated,
+        button: ev.button,
+        clicks: ev.clicks,
+        x: ev.x,
+        y: ev.y,
+        dx: ev.dx,
+        dy: ev.dy,
+        width: ev.width,
+        height: ev.height,
+        selection_start: ev.selection_start,
+        selection_length: ev.selection_length,
+        touch_id: ev.touch_id,
+        pressure: ev.pressure,
+        text: ev.text + "",
+        buttons: ev.buttons,
+        reset_reason: ev.reset_reason
+    }
+}
+
 pub struct Queue {
     items []Event
+    head int
+    count int
     text_bytes int
     desync bool
     keys []bool
@@ -131,6 +162,9 @@ pub struct Queue {
 }
 
 pub fn queue_new() Queue {
+    $items := []Event{}
+    items.reserve(QUEUE_CAPACITY)
+    for _ in 0:QUEUE_CAPACITY { items.push(empty()) }
     $keys := []bool{}
     for _ in 0:KEY_COUNT { keys.push(false) }
     $touches := []TouchPoint{}
@@ -138,7 +172,9 @@ pub fn queue_new() Queue {
         touches.push(TouchPoint{active: false, touch_id: 0, x: 0.0, y: 0.0, pressure: 0.0})
     }
     << Queue{
-        items: []Event{},
+        items: items,
+        head: 0,
+        count: 0,
         text_bytes: 0,
         desync: false,
         keys: keys,
@@ -162,14 +198,18 @@ pub fn (q $&Queue) clear_focus_state() {
 }
 
 pub fn (q $&Queue) reset(reason int) {
-    q.items = []Event{}
+    for i in 0:q.count {
+        q.items[(q.head + i) % QUEUE_CAPACITY] = empty()
+    }
+    q.head = 0
+    q.count = 1
     q.text_bytes = 0
     q.desync = true
     q.clear_focus_state()
     $ev := empty()
     ev.kind = EVENT_INPUT_RESET
     ev.reset_reason = reason
-    q.items.push(ev)
+    q.items[0] = ev
 }
 
 fn clone_event(ev &Event) Event {
@@ -232,7 +272,7 @@ pub fn (q $&Queue) push(ev &Event) {
         q.reset(RESET_TEXT_BUDGET)
         <<
     }
-    if q.items.len >= QUEUE_CAPACITY {
+    if q.count >= QUEUE_CAPACITY {
         q.reset(RESET_QUEUE_FULL)
         if ev.kind != EVENT_CLOSE_REQUESTED && ev.kind != EVENT_QUIT { << }
     }
@@ -265,30 +305,84 @@ pub fn (q $&Queue) push(ev &Event) {
         q.pointer_y = ev.y
         q.buttons = q.buttons & ~button_mask(ev.button)
         q.modifiers = ev.modifiers
+    } else if ev.kind == EVENT_TOUCH_DOWN {
+        $slot := -1
+        for i in 0:MAX_TOUCHES {
+            if q.touches[i].active && q.touches[i].touch_id == ev.touch_id {
+                slot = i
+                <-
+            }
+            if slot < 0 && !q.touches[i].active {
+                slot = i
+            }
+        }
+        if slot < 0 {
+            q.reset(RESET_TOUCH_LIMIT)
+            <<
+        }
+        q.touches[slot] = TouchPoint{
+            active: true, touch_id: ev.touch_id, x: ev.x, y: ev.y, pressure: ev.pressure
+        }
+    } else if ev.kind == EVENT_TOUCH_MOVE {
+        for i in 0:MAX_TOUCHES {
+            if q.touches[i].active && q.touches[i].touch_id == ev.touch_id {
+                q.touches[i] = TouchPoint{
+                    active: true, touch_id: ev.touch_id, x: ev.x, y: ev.y, pressure: ev.pressure
+                }
+                <-
+            }
+        }
+    } else if ev.kind == EVENT_TOUCH_UP || ev.kind == EVENT_TOUCH_CANCEL {
+        for i in 0:MAX_TOUCHES {
+            if q.touches[i].active && q.touches[i].touch_id == ev.touch_id {
+                q.touches[i] = TouchPoint{active: false, touch_id: 0, x: 0.0, y: 0.0, pressure: 0.0}
+                <-
+            }
+        }
     }
 
     q.text_bytes += ev.text.len
-    q.items.push(clone_event(ev))
+    idx := (q.head + q.count) % QUEUE_CAPACITY
+    q.items[idx] = clone_event(ev)
+    q.count += 1
 }
 
 pub fn (q &Queue) pending() int {
-    << q.items.len
+    << q.count
 }
 
 pub fn (q $&Queue) poll() Event {
-    if q.items.len == 0 { << empty() }
-    ev := clone_event(&q.items[0])
+    if q.count == 0 { << empty() }
+    head := q.head
+    ev := clone_event(&q.items[head])
+    q.items[head] = empty()
+    q.head = (head + 1) % QUEUE_CAPACITY
+    q.count -= 1
     q.text_bytes -= ev.text.len
     if q.text_bytes < 0 { q.text_bytes = 0 }
     if ev.kind == EVENT_INPUT_RESET {
         q.desync = false
     }
-    $rest := []Event{}
-    for i in 1:q.items.len {
-        rest.push(clone_event(&q.items[i]))
-    }
-    q.items = rest
     << ev
+}
+
+pub fn (q &Queue) touch_count() int {
+    $cnt := 0
+    for i in 0:MAX_TOUCHES {
+        if q.touches[i].active { cnt += 1 }
+    }
+    << cnt
+}
+
+pub fn (q &Queue) active_touches() []TouchPoint {
+    $out := []TouchPoint{}
+    for i in 0:MAX_TOUCHES {
+        if q.touches[i].active {
+            t := &q.touches[i]
+            out.push(TouchPoint{active: true, touch_id: t.touch_id, x: t.x, y: t.y, pressure: t.pressure})
+        }
+    }
+    << out
 }
 
 pub fn (q &Queue) key_down(physical_key int) bool {

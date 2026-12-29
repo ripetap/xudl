@@ -1,7 +1,7 @@
 @main
 
-core #"github.com/xulang-org/xudl/core"
-events #"github.com/xulang-org/xudl/events"
+core #"github.com/xu-language/xudl/core"
+events #"github.com/xu-language/xudl/events"
 #ffi
 
 fn t_check(name string, cond bool, fails $&int) {
@@ -135,6 +135,85 @@ fn main() int {
     }
     ov_ev := q.poll()
     t_check("queue overflow triggers INPUT_RESET", ov_ev.kind == events.EVENT_INPUT_RESET && ov_ev.reset_reason == events.RESET_QUEUE_FULL && q.pending() == 0, $&fails)
+
+    // 7. Error slot roundtrip (empty, normal, and >ERR_CAP clamped)
+    core.clear_error()
+    t_check("error empty after clear", core.take_error() == "", $&fails)
+    _ := core.set_error("boom: test error")
+    t_check("error roundtrip", core.take_error() == "boom: test error" && core.take_error() == "", $&fails)
+    $long_err := ""
+    for _ in 0:1200 { long_err.push_str("x") }
+    _ := core.set_error(long_err)
+    got_long := core.take_error()
+    t_check("error long clamped to 1023", got_long.len == 1023, $&fails)
+
+    // 8. SPSC discard_bytes & gain clamp up to 16.0
+    ring2 := core.spsc_create(4096, 4, core.RING_FMT_PCM16)
+    unsafe {
+        wb2 := ffi.malloc(400)
+        rb2 := ffi.calloc(400)
+        for i in 0:200 { ffi.write_i16(wb2, i * 2, i16(1000)) }
+        _ := core.spsc_write_bytes(ring2, wb2, 400)
+        core.spsc_set_paused(ring2, false)
+        core.spsc_set_gain(ring2, 16.0)
+        dropped := core.spsc_discard_bytes(ring2, 102) // aligns to frame_bytes=4 -> 100
+        t_check("spsc_discard_bytes frame aligned", dropped == 100 && core.spsc_queued_bytes(ring2) == 300, $&fails)
+        got_r := core.spsc_read_into(ring2, rb2, 4)
+        // 1000 * 16.0 = 16000 (not clamped at old 4.0 -> 4000)
+        t_check("spsc gain up to 16.0", got_r == 4 && ffi.read_i16(rb2, 0) == i16(16000), $&fails)
+        ffi.free(wb2)
+        ffi.free(rb2)
+    }
+    core.spsc_destroy(ring2)
+
+    // 9. Circular queue wraparound (400 push/poll pairs > QUEUE_CAPACITY)
+    $wrap_ok := true
+    for i in 0:400 {
+        $mv := events.empty()
+        mv.kind = events.EVENT_POINTER_MOVE
+        mv.x = f64(i)
+        q.push(&mv)
+        got := q.poll()
+        if got.kind != events.EVENT_POINTER_MOVE || int(got.x) != i {
+            wrap_ok = false
+            <-
+        }
+    }
+    t_check("queue circular wraparound FIFO", wrap_ok && q.pending() == 0, $&fails)
+
+    // 10. Touch tracking + MAX_TOUCHES overflow -> RESET_TOUCH_LIMIT
+    $td := events.empty()
+    td.kind = events.EVENT_TOUCH_DOWN
+    td.touch_id = 42
+    td.x = 10.0
+    td.y = 20.0
+    td.pressure = 0.5
+    q.push(&td)
+    $tm := events.empty()
+    tm.kind = events.EVENT_TOUCH_MOVE
+    tm.touch_id = 42
+    tm.x = 30.0
+    tm.y = 40.0
+    tm.pressure = 0.8
+    q.push(&tm)
+    at := q.active_touches()
+    t_check("touch down/move tracking", q.touch_count() == 1 && at.len == 1 && int(at[0].x) == 30 && int(at[0].y) == 40, $&fails)
+    $tu := events.empty()
+    tu.kind = events.EVENT_TOUCH_UP
+    tu.touch_id = 42
+    q.push(&tu)
+    t_check("touch up clears slot", q.touch_count() == 0, $&fails)
+    for i in 0:events.MAX_TOUCHES + 1 {
+        $to := events.empty()
+        to.kind = events.EVENT_TOUCH_DOWN
+        to.touch_id = 100 + i
+        q.push(&to)
+    }
+    $treset := events.empty()
+    while q.pending() > 0 {
+        treset = q.poll()
+    }
+    t_check("touch overflow triggers RESET_TOUCH_LIMIT", treset.kind == events.EVENT_INPUT_RESET && treset.reset_reason == events.RESET_TOUCH_LIMIT && q.touch_count() == 0, $&fails)
 
     if fails > 0 {
         println("FAILED: " + str(fails) + " checks")

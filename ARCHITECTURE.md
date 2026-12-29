@@ -1,39 +1,32 @@
-# `xudl` Architecture (Plan B Ecosystem Split)
+# `xudl` Architecture (Plan B Slim Extension Layer)
 
-Core windowing, surface presentation, audio streams, and Metal/GPU drivers for `#window`, `#gpu`, and `#audio/stream` live directly in the **Xu standard library (`#internal/platform`)** — zero `libSDL3` dependency. `xudl` builds upward on pure-Xu platform primitives for **input peripherals, system dialogs/utilities, app lifecycle, compatibility shims, and cross-platform backend incubation**:
+Core windowing, surface presentation, audio streams, and Metal/Vulkan/D3D12 GPU drivers live directly inside the **Xu standard library (`#internal/platform`)** — zero `libSDL3` dependency and zero duplicate driver code in `xudl`.
+
+`xudl` is a lightweight pure-Xu extension and ergonomics layer built on top of Xu stdlib:
 
 ```text
-                       app (main-thread guard & loop helper)
+                       app (main-thread guard & ns-paced loop)
                   /     |       |        |       \
              window  surface  audio     gpu    input / sys
-                \       |       |        |        /
-                 +------+-------+---+----+-------+
-                                    |
-                    compat (horizon / nexus / xum adapters)
-                                    |
-                 backend (contract.xu + $macos / $linux / $windows / $xuos)
-                                    |
-                                 events
-                                    |
-                                  core
+               |        |       |        |         |
+               |   #window   #audio    #gpu     backend (OS ext only:
+               |   (stdlib)  /stream  (stdlib)  $macos/$linux/$windows/$xuos)
+               |             (stdlib)              |
+               +----------------+------------------+
+                                |
+                             events (O(1) ring queue, HID maps, touch tracking)
+                                |
+                              core (geometry, pixels, clock, SPSC ring, error slot)
 ```
 
 ## Layer Rules
 
 1. `core` depends only on Xu stdlib (`#errors`, `#ffi`, `#math`, `#time`).
-2. `events` depends only on `core` and pure Xu stdlib (`#unicode/utf8`, `#errors`). Zero `#ffi` or OS calls.
-3. `backend` depends only on `core`, `events`, and Xu stdlib. Public packages (`window`, `surface`, `audio`, `gpu`, `input`, `sys`) depend downward on `backend`, `events`, and `core` — never upward or laterally across siblings except `surface` -> `window` (for window borrow) and `gpu` -> `window` (for swapchain surface borrow).
-4. `compat` wraps `window`, `surface`, `audio`, `gpu`, `input`, and `sys` to provide drop-in migration surfaces for `horizon`, `nexus`, and `xum`.
+2. `events` depends only on `core` and pure Xu stdlib (`#unicode/utf8`, `#window/events`). Zero `#ffi` or OS calls.
+3. `backend` implements **only** the 11 OS-extension entry points absent from Xu stdlib: `be_is_main_thread`, `be_audio_list_devices`, `be_input_poll_gamepads`, `be_input_gamepad_rumble`, `be_sys_displays`, `be_sys_power_info`, `be_sys_theme`, `be_sys_locale`, `be_sys_message_box`, `be_sys_file_dialog`, `be_sys_open_url`.
+4. `window`, `surface`, `audio`, and `gpu` delegate directly to `#window`, `#audio/stream`, `#gpu`, `#gpu/layout`, and `#gpu/video` (with `audio.list_devices` calling `backend`). No custom `NSWindow`/`NSView` subclasses are registered by `xudl`, so `xudl` coexists cleanly with `#window` and `#ui` in the same process.
+5. `input`, `sys`, and `app` expose the OS-extension APIs and nanosecond frame pacing.
 
 ## Real-Time Audio Safety
 
-`core/ring.xu` allocates a C-heap lock-free SPSC ring buffer (`ffi.calloc`) using atomic 64-bit load/store counters (`atomic_load`/`atomic_store`/`atomic_cas`). Real-time OS callbacks (such as macOS `AURenderCallback` via `c_callback`) execute strictly inside `core.spsc_read_into` without Xu heap allocations, strings, slices, channels, or locks.
-
-## Shader Binding Slot Parity (Metal / SDL3 GPU)
-
-To run `nexus` (56 3D/2D shaders) and `xum` (`emit_sdl_gpu_msl`) shaders unmodified:
-
-- **Vertex buffers**: slot `i` (`0..15`) binds to Metal buffer index `30 - i`.
-- **Vertex uniforms / storage**: `buffer(0 .. U-1)` uniforms, `buffer(U .. U+S-1)` storage buffers.
-- **Fragment uniforms / storage**: `buffer(0 .. U-1)` uniforms, `buffer(U .. U+S-1)` storage buffers; `texture(0 .. T-1)` + `sampler(0 .. T-1)` sampled textures, `texture(T .. T+ST-1)` storage textures.
-- **Compute stage**: `buffer(0 .. U-1)` uniforms, `buffer(U .. U+RO-1)` RO storage buffers, `buffer(U+RO .. U+RO+RW-1)` RW storage buffers; `texture(0 .. S-1)` + `sampler(0 .. S-1)` sampled textures, `texture(S .. S+RO-1)` RO storage textures, `texture(S+RO .. S+RO+RW-1)` RW storage textures.
+`core/ring.xu` provides a standalone lock-free C-heap SPSC ring buffer (`ffi.calloc`) using atomic 64-bit load/store/CAS counters (`spsc_read_into` executes with zero Xu heap allocations, strings, slices, channels, or locks; gain clamped to `0.0..16.0`).

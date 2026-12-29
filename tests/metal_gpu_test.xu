@@ -1,7 +1,8 @@
 @main
 
-gpu #"github.com/xulang-org/xudl/gpu"
-window #"github.com/xulang-org/xudl/window"
+std_gpu #gpu
+xgpu #"github.com/xu-language/xudl/gpu"
+xwin #"github.com/xu-language/xudl/window"
 #errors
 
 fn str_to_u8(s string) []u8 {
@@ -25,27 +26,28 @@ fn read_u32_le(src &[]u8, off int) int {
 fn run_tests() int {
     $fails := 0
 
-    // 1. Headless Device Probe & Open
-    assert(gpu.is_available(gpu.headless_options(gpu.METAL, gpu.SHADER_MSL)))
-    $dev := gpu.open(gpu.headless_options(gpu.METAL, gpu.SHADER_MSL)) >>>
-    assert(dev.backend() == gpu.METAL)
-    assert((dev.shader_formats() & gpu.SHADER_MSL) != 0)
-    println("Metal device: " + dev.name())
+    // 1. Headless Device Probe, External Caps & ComputeCaps
+    assert(xgpu.is_headless_available(xgpu.headless_options(xgpu.METAL, xgpu.SHADER_MSL)))
+    $dev := xgpu.open_headless(xgpu.headless_options(xgpu.METAL, xgpu.SHADER_MSL)) >>>
+    assert(dev.backend() == xgpu.METAL)
+    assert((dev.shader_formats() & xgpu.SHADER_MSL) != 0)
 
-    caps := dev.external_surface_caps()
-    assert(caps.supports_iosurface && caps.zero_copy_native)
-    println("[PASS] Metal headless open + IOSurface external caps")
+    ext := dev.external_surface_caps() >>>
+    assert(ext.supports_iosurface && ext.staged_import)
+    caps := xgpu.probe_compute_caps()
+    assert(caps.available && caps.headless && caps.supports_nv12_storage && caps.supports_lut3d_rgba16f && caps.supports_lut3d_rgba8)
+    println("[PASS] Metal headless open + IOSurface staged caps + probe_compute_caps (" + caps.backend_id + ")")
 
     // 2. Compute Buffer Shader (mul2_add7 over 256 u32 elements)
     cs_src := "#include <metal_stdlib>\nusing namespace metal;\nstruct Params { uint add_val; uint pad0; uint pad1; uint pad2; };\nkernel void main0(constant Params& p [[buffer(0)]], device const uint* in_buf [[buffer(1)]], device uint* out_buf [[buffer(2)]], uint id [[thread_position_in_grid]]) {\n    if (id < 256u) { out_buf[id] = in_buf[id] * 2u + p.add_val; }\n}\n"
-    $cs_shd := dev.shader(&gpu.ShaderDesc{
-        stage: gpu.STAGE_COMPUTE, format: gpu.SHADER_MSL, entrypoint: "main0",
-        code: str_to_u8(cs_src), num_samplers: 0, num_storage_textures: 0,
-        num_storage_buffers: 2, num_uniform_buffers: 1
-    }) >>>
-    $cs_pipe := dev.compute_pipeline(&cs_shd) >>>
-    $in_buf := dev.buffer(256 * 4, gpu.BUFFER_COMPUTE_STORAGE_READ) >>>
-    $out_buf := dev.buffer(256 * 4, gpu.BUFFER_COMPUTE_STORAGE_WRITE) >>>
+    cs_code := str_to_u8(cs_src)
+    $cs_pipe := dev.compute_pipeline(&std_gpu.ComputePipelineDesc{
+        format: xgpu.SHADER_MSL, entrypoint: "main0",
+        read_buffers: 1, write_buffers: 1, uniform_sizes: [16],
+        threads_x: 64, threads_y: 1, threads_z: 1
+    }, &cs_code) >>>
+    $in_buf := dev.buffer(256 * 4, xgpu.BUFFER_COMPUTE_STORAGE_READ) >>>
+    $out_buf := dev.buffer(256 * 4, xgpu.BUFFER_COMPUTE_STORAGE_WRITE) >>>
 
     $in_bytes := []u8{}
     for i in 0:256 { push_u32_le($&in_bytes, i + 10) }
@@ -59,12 +61,12 @@ fn run_tests() int {
     push_u32_le($&unif, 0)
 
     $cmd1 := dev.command_encoder() >>>
-    $kp1 := cmd1.begin_compute() >>>
-    _ := kp1.bind_pipeline(&cs_pipe) >>>
-    _ := kp1.push_uniform(0, &unif) >>>
-    _ := kp1.bind_storage_buffer(0, &in_buf) >>>
-    _ := kp1.bind_storage_buffer(1, &out_buf) >>>
-    _ := kp1.dispatch(4, 1, 1, 64, 1, 1) >>>
+    $kp1 := cmd1.begin_compute(&[std_gpu.write_buffer(&out_buf, false)]) >>>
+    _ := kp1.pipeline(&cs_pipe) >>>
+    _ := kp1.uniform(0, &unif) >>>
+    _ := kp1.read_buffer(0, &in_buf) >>>
+    _ := kp1.write_buffer(0, &out_buf) >>>
+    _ := kp1.dispatch(4, 1, 1) >>>
     _ := kp1.end() >>>
     $f1 := cmd1.submit() >>>
     _ := f1.wait() >>>
@@ -86,19 +88,20 @@ fn run_tests() int {
 
     // 3. xum-Style Fused Video Compute Shader (Texture3D LUT + 4 samplers + RW R8/RG8 storage textures at texture(4..5))
     xum_msl := "#include <metal_stdlib>\nusing namespace metal;\nstruct SdlGpuUniforms { uint4 dims; float4 tint; };\nkernel void main0(\n    constant SdlGpuUniforms& u [[buffer(0)]],\n    texture2d<float> srcY [[texture(0)]],\n    texture2d<float> srcUV [[texture(1)]],\n    texture3d<float> lutTex [[texture(2)]],\n    texture2d<float> ovTex [[texture(3)]],\n    texture2d<float, access::write> dstY [[texture(4)]],\n    texture2d<float, access::write> dstUV [[texture(5)]],\n    sampler s0 [[sampler(0)]], sampler s1 [[sampler(1)]], sampler s2 [[sampler(2)]], sampler s3 [[sampler(3)]],\n    uint2 gid [[thread_position_in_grid]])\n{\n    if (gid.x >= u.dims.x || gid.y >= u.dims.y) return;\n    float y = srcY.sample(s0, float2(0.5f, 0.5f)).r;\n    float2 uv = srcUV.sample(s1, float2(0.5f, 0.5f)).rg;\n    float l = lutTex.sample(s2, float3(0.5f, 0.5f, 0.5f)).r;\n    float o = ovTex.sample(s3, float2(0.5f, 0.5f)).r;\n    dstY.write(float4(clamp(y * 0.5f + l * 0.25f + o * 0.25f, 0.0f, 1.0f), 0.0f, 0.0f, 1.0f), gid);\n    dstUV.write(float4(uv.x, uv.y, 0.0f, 1.0f), gid);\n}\n"
-    $xum_shd := dev.shader(&gpu.ShaderDesc{
-        stage: gpu.STAGE_COMPUTE, format: gpu.SHADER_MSL, entrypoint: "main0",
-        code: str_to_u8(xum_msl), num_samplers: 4, num_storage_textures: 2,
-        num_storage_buffers: 0, num_uniform_buffers: 1
-    }) >>>
-    $xum_pipe := dev.compute_pipeline(&xum_shd) >>>
-    $samp := dev.sampler(gpu.sampler_defaults()) >>>
-    $src_y := dev.texture_2d(gpu.Texture2DDesc{format: gpu.R8_UNORM, width: 4, height: 4, levels: 1, usage: gpu.TEX_SAMPLER}) >>>
-    $src_uv := dev.texture_2d(gpu.Texture2DDesc{format: gpu.RG8_UNORM, width: 4, height: 4, levels: 1, usage: gpu.TEX_SAMPLER}) >>>
-    $lut3d := dev.texture_3d(gpu.Texture3DDesc{format: gpu.RGBA8_UNORM, width: 2, height: 2, depth: 2, levels: 1, usage: gpu.TEX_SAMPLER}) >>>
-    $ov_tex := dev.texture_2d(gpu.Texture2DDesc{format: gpu.R8_UNORM, width: 4, height: 4, levels: 1, usage: gpu.TEX_SAMPLER}) >>>
-    $dst_y := dev.texture_2d(gpu.Texture2DDesc{format: gpu.R8_UNORM, width: 4, height: 4, levels: 1, usage: gpu.TEX_COMPUTE_STORAGE_WRITE | gpu.TEX_SAMPLER}) >>>
-    $dst_uv := dev.texture_2d(gpu.Texture2DDesc{format: gpu.RG8_UNORM, width: 4, height: 4, levels: 1, usage: gpu.TEX_COMPUTE_STORAGE_WRITE | gpu.TEX_SAMPLER}) >>>
+    xum_code := str_to_u8(xum_msl)
+    $xum_pipe := dev.compute_pipeline_with_resources(&std_gpu.ComputeResourcesDesc{
+        format: xgpu.SHADER_MSL, entrypoint: "main0",
+        samplers: 4, read_textures: 0, read_buffers: 0,
+        write_textures: 2, write_buffers: 0, uniform_sizes: [32],
+        threads_x: 4, threads_y: 4, threads_z: 1
+    }, &xum_code) >>>
+    $samp := dev.sampler(xgpu.sampler_defaults()) >>>
+    $src_y := dev.texture_2d(std_gpu.Texture2DDesc{format: xgpu.R8_UNORM, width: 4, height: 4, levels: 1, usage: xgpu.TEX_SAMPLED}) >>>
+    $src_uv := dev.texture_2d(std_gpu.Texture2DDesc{format: xgpu.RG8_UNORM, width: 4, height: 4, levels: 1, usage: xgpu.TEX_SAMPLED}) >>>
+    $lut3d := xgpu.create_lut3d_rgba8(&dev, 2) >>>
+    $ov_tex := dev.texture_2d(std_gpu.Texture2DDesc{format: xgpu.R8_UNORM, width: 4, height: 4, levels: 1, usage: xgpu.TEX_SAMPLED}) >>>
+    $dst_y := dev.texture_2d(std_gpu.Texture2DDesc{format: xgpu.R8_UNORM, width: 4, height: 4, levels: 1, usage: xgpu.TEX_COMPUTE_STORAGE_WRITE | xgpu.TEX_SAMPLED}) >>>
+    $dst_uv := dev.texture_2d(std_gpu.Texture2DDesc{format: xgpu.RG8_UNORM, width: 4, height: 4, levels: 1, usage: xgpu.TEX_COMPUTE_STORAGE_WRITE | xgpu.TEX_SAMPLED}) >>>
 
     $y_bytes := []u8{}
     for _ in 0:16 { y_bytes.push(u8(200)) }
@@ -137,16 +140,17 @@ fn run_tests() int {
     push_u32_le($&xum_u, 0)
 
     $cmd2 := dev.command_encoder() >>>
-    $kp2 := cmd2.begin_compute() >>>
-    _ := kp2.bind_pipeline(&xum_pipe) >>>
-    _ := kp2.push_uniform(0, &xum_u) >>>
-    _ := kp2.bind_sampler(0, &src_y, &samp) >>>
-    _ := kp2.bind_sampler(1, &src_uv, &samp) >>>
-    _ := kp2.bind_sampler_3d(2, &lut3d, &samp) >>>
-    _ := kp2.bind_sampler(3, &ov_tex, &samp) >>>
-    _ := kp2.bind_storage_texture(0, &dst_y) >>>
-    _ := kp2.bind_storage_texture(1, &dst_uv) >>>
-    _ := kp2.dispatch(1, 1, 1, 4, 4, 1) >>>
+    $kp2 := cmd2.begin_compute_with_resources(
+        &[std_gpu.write_texture(&dst_y, 0, 0, false), std_gpu.write_texture(&dst_uv, 0, 0, false)],
+        &[]std_gpu.StorageBufferWrite{}
+    ) >>>
+    _ := kp2.pipeline(&xum_pipe) >>>
+    _ := kp2.uniform(0, &xum_u) >>>
+    _ := kp2.sampler(0, &src_y, &samp) >>>
+    _ := kp2.sampler(1, &src_uv, &samp) >>>
+    _ := kp2.sampler_3d(2, &lut3d, &samp) >>>
+    _ := kp2.sampler(3, &ov_tex, &samp) >>>
+    _ := kp2.dispatch(1, 1, 1) >>>
     _ := kp2.end() >>>
     $f2 := cmd2.submit() >>>
     _ := f2.wait() >>>
@@ -159,50 +163,46 @@ fn run_tests() int {
     $out_uv := []u8{}
     out_uv.resize_zero(32)
     _ := rb_uv.read($&out_uv) >>>
-    // Expected Y ~ 200*0.5 + 120*0.25 + 80*0.25 = 100 + 30 + 20 = 150
     y0 := int(out_y[0])
     u0 := int(out_uv[0])
     v0 := int(out_uv[1])
     assert(y0 >= 148 && y0 <= 152 && u0 >= 62 && u0 <= 66 && v0 >= 190 && v0 <= 194)
     println("[PASS] xum-style Texture3D + RW storage textures (texture(4..5)) exact readback Y=" + str(y0) + " UV=(" + str(u0) + "," + str(v0) + ")")
 
-    // 4. nexus-Style Graphics Render Pass (Reversed Vertex Slot 30-0 + MRT 2 Targets + Depth32 + draw_indirect)
+    // 4. nexus-Style Graphics Render Pass (Reversed Vertex Slot 30-0 + MRT 2 Targets + Reverse-Z Depth32 + draw_indirect)
     vs_src := "#include <metal_stdlib>\nusing namespace metal;\nstruct VIn { float2 pos [[attribute(0)]]; float4 col [[attribute(1)]]; };\nstruct VOut { float4 pos [[position]]; float4 col; };\nvertex VOut main0(VIn in [[stage_in]], constant uint4& boost [[buffer(0)]]) {\n    VOut o;\n    o.pos = float4(in.pos, 0.5f, 1.0f);\n    o.col = float4(clamp(in.col.r + float(boost.x) / 255.0f, 0.0f, 1.0f), in.col.g, in.col.b, 1.0f);\n    return o;\n}\n"
     fs_src := "#include <metal_stdlib>\nusing namespace metal;\nstruct VOut { float4 pos [[position]]; float4 col; };\nstruct MRT { float4 c0 [[color(0)]]; float4 c1 [[color(1)]]; };\nfragment MRT main0(VOut in [[stage_in]]) {\n    MRT m;\n    m.c0 = in.col;\n    m.c1 = float4(1.0f - in.col.r, in.col.g, 0.25f, 1.0f);\n    return m;\n}\n"
-    $vs := dev.shader(&gpu.ShaderDesc{
-        stage: gpu.STAGE_VERTEX, format: gpu.SHADER_MSL, entrypoint: "main0",
-        code: str_to_u8(vs_src), num_samplers: 0, num_storage_textures: 0,
-        num_storage_buffers: 0, num_uniform_buffers: 1
-    }) >>>
-    $fs := dev.shader(&gpu.ShaderDesc{
-        stage: gpu.STAGE_FRAGMENT, format: gpu.SHADER_MSL, entrypoint: "main0",
-        code: str_to_u8(fs_src), num_samplers: 0, num_storage_textures: 0,
-        num_storage_buffers: 0, num_uniform_buffers: 0
-    }) >>>
-    $gp := dev.graphics_pipeline(&gpu.GraphicsPipelineDesc{
-        vertex_shader: vs.id(),
-        fragment_shader: fs.id(),
-        vertex_buffers: [gpu.VertexBufferDesc{slot: 0, pitch: 12, instance_step: false}],
-        vertex_attrs: [
-            gpu.VertexAttrDesc{location: 0, buffer_slot: 0, format: gpu.VTX_F32X2, offset: 0},
-            gpu.VertexAttrDesc{location: 1, buffer_slot: 0, format: gpu.VTX_U8X4_NORM, offset: 8}
-        ],
-        color_targets: [
-            gpu.ColorTargetDesc{format: gpu.RGBA8_UNORM, blend_mode: gpu.BLEND_NONE},
-            gpu.ColorTargetDesc{format: gpu.RGBA8_UNORM, blend_mode: gpu.BLEND_NONE}
-        ],
-        has_depth: true,
-        depth_format: gpu.DEPTH32_FLOAT,
-        depth_test: true,
+    vs_code := str_to_u8(vs_src)
+    fs_code := str_to_u8(fs_src)
+    $vs := dev.shader(&std_gpu.ShaderDesc{
+        stage: xgpu.STAGE_VERTEX, format: xgpu.SHADER_MSL, entrypoint: "main0",
+        samplers: 0, uniform_sizes: [16]
+    }, &vs_code) >>>
+    $fs := dev.shader(&std_gpu.ShaderDesc{
+        stage: xgpu.STAGE_FRAGMENT, format: xgpu.SHADER_MSL, entrypoint: "main0",
+        samplers: 0, uniform_sizes: []int{}
+    }, &fs_code) >>>
+    $mrt_desc := std_gpu.PipelineDesc{
+        color_format: xgpu.RGBA8_UNORM,
+        depth_format: xgpu.DEPTH32_FLOAT,
+        primitive: xgpu.TRIANGLES,
+        cull: xgpu.CULL_NONE,
+        front_face: xgpu.COUNTER_CLOCKWISE,
+        depth_compare: xgpu.GREATER_EQUAL,
         depth_write: true,
-        depth_compare: gpu.CMP_GREATER_OR_EQUAL, // Reverse-Z check!
-        topology: gpu.PRIM_TRIANGLE_LIST,
-        cull_mode: gpu.CULL_NONE,
-        front_face: gpu.FRONT_CCW
-    }) >>>
+        blend: xgpu.BLEND_DISABLED,
+        vertex_buffers: [std_gpu.VertexBufferLayout{slot: 0, stride: 12, rate: xgpu.PER_VERTEX}],
+        attributes: [
+            std_gpu.VertexAttribute{location: 0, slot: 0, format: xgpu.FLOAT2, offset: 0},
+            std_gpu.VertexAttribute{location: 1, slot: 0, format: xgpu.UNORM8X4, offset: 8}
+        ]
+    }
+    $mrt_targets := [
+        std_gpu.ColorTargetDesc{format: xgpu.RGBA8_UNORM, blend: xgpu.BLEND_DISABLED},
+        std_gpu.ColorTargetDesc{format: xgpu.RGBA8_UNORM, blend: xgpu.BLEND_DISABLED}
+    ]
+    $gp := dev.graphics_pipeline_targets(&vs, &fs, &mrt_desc, &mrt_targets) >>>
 
-    // Fullscreen triangle vertices: float2 pos (-1,-1), (3,-1), (-1,3) + rgba(20, 200, 40, 255)
-    // Wait: pack f32 bits manually: -1.0 = 0xBF800000, 3.0 = 0x40400000
     $vbytes := []u8{}
     push_u32_le($&vbytes, 0xBF800000)
     push_u32_le($&vbytes, 0xBF800000)
@@ -223,7 +223,7 @@ fn run_tests() int {
     vbytes.push(u8(40))
     vbytes.push(u8(255))
 
-    $vbuf := dev.buffer(vbytes.len, gpu.BUFFER_VERTEX) >>>
+    $vbuf := dev.buffer(vbytes.len, xgpu.BUFFER_VERTEX) >>>
     $uf_v := dev.upload(&vbuf, 0, &vbytes) >>>
     _ := uf_v.wait() >>>
 
@@ -232,13 +232,13 @@ fn run_tests() int {
     push_u32_le($&ind_bytes, 1)
     push_u32_le($&ind_bytes, 0)
     push_u32_le($&ind_bytes, 0)
-    $ind_buf := dev.buffer(16, gpu.BUFFER_INDIRECT) >>>
+    $ind_buf := dev.buffer(16, xgpu.BUFFER_INDIRECT) >>>
     $uf_i := dev.upload(&ind_buf, 0, &ind_bytes) >>>
     _ := uf_i.wait() >>>
 
-    $rt0 := dev.texture_2d(gpu.Texture2DDesc{format: gpu.RGBA8_UNORM, width: 4, height: 4, levels: 1, usage: gpu.TEX_COLOR_TARGET | gpu.TEX_SAMPLER}) >>>
-    $rt1 := dev.texture_2d(gpu.Texture2DDesc{format: gpu.RGBA8_UNORM, width: 4, height: 4, levels: 1, usage: gpu.TEX_COLOR_TARGET | gpu.TEX_SAMPLER}) >>>
-    $dtex := dev.texture_2d(gpu.Texture2DDesc{format: gpu.DEPTH32_FLOAT, width: 4, height: 4, levels: 1, usage: gpu.TEX_DEPTH_STENCIL_TARGET}) >>>
+    $rt0 := dev.texture_2d(std_gpu.Texture2DDesc{format: xgpu.RGBA8_UNORM, width: 4, height: 4, levels: 1, usage: xgpu.TEX_COLOR_TARGET | xgpu.TEX_SAMPLED}) >>>
+    $rt1 := dev.texture_2d(std_gpu.Texture2DDesc{format: xgpu.RGBA8_UNORM, width: 4, height: 4, levels: 1, usage: xgpu.TEX_COLOR_TARGET | xgpu.TEX_SAMPLED}) >>>
+    $dtex := dev.texture_2d(std_gpu.Texture2DDesc{format: xgpu.DEPTH32_FLOAT, width: 4, height: 4, levels: 1, usage: xgpu.TEX_DEPTH_TARGET}) >>>
 
     $boost_u := []u8{}
     push_u32_le($&boost_u, 30)
@@ -247,16 +247,17 @@ fn run_tests() int {
     push_u32_le($&boost_u, 0)
 
     $cmd3 := dev.command_encoder() >>>
-    $rp := cmd3.begin_render(
-        &[gpu.color_target_clear(rt0.id(), 0.0, 0.0, 0.0, 1.0),
-          gpu.color_target_clear(rt1.id(), 0.0, 0.0, 0.0, 1.0)],
-        &gpu.DepthTargetInfo{texture_id: dtex.id(), load_op: gpu.LOAD_CLEAR, store_op: gpu.STORE_DONT_CARE, clear_depth: 0.0},
-        true
+    $rt0_view := rt0.view(0) >>>
+    $rt1_view := rt1.view(0) >>>
+    $rp := cmd3.begin_render_targets(
+        &[xgpu.color_clear(rt0_view, 0.0, 0.0, 0.0, 1.0),
+          xgpu.color_clear(rt1_view, 0.0, 0.0, 0.0, 1.0)],
+        xgpu.depth_clear(&dtex, 0.0)
     ) >>>
-    _ := rp.bind_pipeline(&gp) >>>
-    _ := rp.set_viewport(0.0, 0.0, 4.0, 4.0, 0.0, 1.0) >>>
-    _ := rp.bind_vertex_buffer(0, &vbuf, 0) >>>
-    _ := rp.push_vertex_uniform(0, &boost_u) >>>
+    _ := rp.pipeline(&gp) >>>
+    _ := rp.viewport(0, 0, 4, 4) >>>
+    _ := rp.vertex_buffer(0, &vbuf, 0) >>>
+    _ := rp.uniform(xgpu.STAGE_VERTEX, 0, &boost_u) >>>
     _ := rp.draw_indirect(&ind_buf, 0, 1) >>>
     _ := rp.end() >>>
     $f3 := cmd3.submit() >>>
@@ -275,22 +276,18 @@ fn run_tests() int {
     assert(int(px1[0]) >= 203 && int(px1[0]) <= 207 && int(px1[1]) >= 198 && int(px1[1]) <= 202 && int(px1[2]) >= 62 && int(px1[2]) <= 66 && px1[3] == u8(255))
     println("[PASS] nexus-style MRT (2 targets) + Reverse-Z Depth32 + Reversed Vertex Slot 30 + draw_indirect")
 
-    // 5. Window Swapchain Present (CAMetalLayer)
-    $w := window.open(&window.Options{
+    // 5. Window Swapchain Present (CAMetalLayer via stdlib #xgpu.Surface)
+    $w := xwin.open(&xwin.Options{
         title: "xudl Metal Swapchain Test", width: 320, height: 240,
-        resizable: true, high_pixel_density: true, hidden: true, borderless: false, always_on_top: false
+        resizable: true, high_pixel_density: true, hidden: true, borderless: false
     }) >>>
-    $sw := dev.swapchain(&w, gpu.PRESENT_VSYNC) >>>
-    assert(sw.format == gpu.BGRA8_UNORM)
-    $cmd4 := dev.command_encoder() >>>
-    tex_id := cmd4.acquire_swapchain(&sw) >>>
-    $rp4 := cmd4.begin_render(
-        &[gpu.color_target_clear(tex_id, 0.1, 0.4, 0.8, 1.0)],
-        &gpu.DepthTargetInfo{texture_id: 0, load_op: gpu.LOAD_DONT_CARE, store_op: gpu.STORE_DONT_CARE, clear_depth: 1.0},
-        false
-    ) >>>
+    $sw := xgpu.open_surface(&dev, &w, xgpu.PRESENT_VSYNC) >>>
+    assert(sw.format() == xgpu.BGRA8_UNORM)
+    $frame := sw.acquire() >>>
+    assert(frame.has_image())
+    $rp4 := frame.begin_render(xgpu.CLEAR, std_gpu.Color{r: 0.1, g: 0.4, b: 0.8, a: 1.0}, xgpu.no_depth()) >>>
     _ := rp4.end() >>>
-    $f4 := cmd4.submit() >>>
+    $f4 := frame.present() >>>
     _ := f4.wait() >>>
     _ := sw.close() >>>
     _ := w.close() >>>
@@ -298,13 +295,13 @@ fn run_tests() int {
 
     // 6. >4 KiB (8192 B) Uniform Push in Compute Pass
     bigu_src := "#include <metal_stdlib>\nusing namespace metal;\nstruct BigU { uint vals[2048]; };\nkernel void main0(constant BigU& u [[buffer(0)]], device uint* out_buf [[buffer(1)]], uint gid [[thread_position_in_grid]]) {\n    if (gid == 0u) { out_buf[0] = u.vals[0] + u.vals[2047]; }\n}\n"
-    $bigu_shd := dev.shader(&gpu.ShaderDesc{
-        stage: gpu.STAGE_COMPUTE, format: gpu.SHADER_MSL, entrypoint: "main0",
-        code: str_to_u8(bigu_src), num_samplers: 0, num_storage_textures: 0,
-        num_storage_buffers: 1, num_uniform_buffers: 1
-    }) >>>
-    $bigu_pipe := dev.compute_pipeline(&bigu_shd) >>>
-    $big_out := dev.buffer(4, gpu.BUFFER_COMPUTE_STORAGE_WRITE) >>>
+    bigu_code := str_to_u8(bigu_src)
+    $bigu_pipe := dev.compute_pipeline(&std_gpu.ComputePipelineDesc{
+        format: xgpu.SHADER_MSL, entrypoint: "main0",
+        read_buffers: 0, write_buffers: 1, uniform_sizes: [8192],
+        threads_x: 1, threads_y: 1, threads_z: 1
+    }, &bigu_code) >>>
+    $big_out := dev.buffer(4, xgpu.BUFFER_COMPUTE_STORAGE_WRITE) >>>
     $big_u := []u8{}
     big_u.resize_zero(8192)
     big_u[0] = u8(0xD2)
@@ -313,11 +310,11 @@ fn run_tests() int {
     big_u[last_off] = u8(0x2E)
     big_u[last_off + 1] = u8(0x16) // 5678
     $cmd_bu := dev.command_encoder() >>>
-    $kp_bu := cmd_bu.begin_compute() >>>
-    _ := kp_bu.bind_pipeline(&bigu_pipe) >>>
-    _ := kp_bu.push_uniform(0, &big_u) >>>
-    _ := kp_bu.bind_storage_buffer(0, &big_out) >>>
-    _ := kp_bu.dispatch(1, 1, 1, 1, 1, 1) >>>
+    $kp_bu := cmd_bu.begin_compute(&[std_gpu.write_buffer(&big_out, false)]) >>>
+    _ := kp_bu.pipeline(&bigu_pipe) >>>
+    _ := kp_bu.uniform(0, &big_u) >>>
+    _ := kp_bu.write_buffer(0, &big_out) >>>
+    _ := kp_bu.dispatch(1, 1, 1) >>>
     _ := kp_bu.end() >>>
     $f_bu := cmd_bu.submit() >>>
     _ := f_bu.wait() >>>
@@ -329,33 +326,27 @@ fn run_tests() int {
     _ := big_out.close() >>>
     println("[PASS] >4 KiB (8192 B) uniform ring push compute readback")
 
-    // 7. 4-Sampler Range Batching + Shadow-State Dedup + Indexed Draw + In-Flight Deferred Close + Cancel
+    // 7. 4-Sampler Range Batching + Shadow-State Dedup + Indexed Draw + Cancel
     t4_vs_src := "#include <metal_stdlib>\nusing namespace metal;\nstruct VIn { float2 pos [[attribute(0)]]; };\nstruct VOut { float4 pos [[position]]; };\nvertex VOut main0(VIn in [[stage_in]]) {\n    VOut o;\n    o.pos = float4(in.pos, 0.0f, 1.0f);\n    return o;\n}\n"
     t4_fs_src := "#include <metal_stdlib>\nusing namespace metal;\nfragment float4 main0(texture2d<float> t0 [[texture(0)]], texture2d<float> t1 [[texture(1)]], texture2d<float> t2 [[texture(2)]], texture2d<float> t3 [[texture(3)]], sampler s0 [[sampler(0)]], sampler s1 [[sampler(1)]], sampler s2 [[sampler(2)]], sampler s3 [[sampler(3)]]) {\n    return float4(t0.sample(s0, float2(0.5f, 0.5f)).rgb + t1.sample(s1, float2(0.5f, 0.5f)).rgb + t2.sample(s2, float2(0.5f, 0.5f)).rgb + t3.sample(s3, float2(0.5f, 0.5f)).rgb, 1.0f);\n}\n"
-    $t4_vs := dev.shader(&gpu.ShaderDesc{
-        stage: gpu.STAGE_VERTEX, format: gpu.SHADER_MSL, entrypoint: "main0",
-        code: str_to_u8(t4_vs_src), num_samplers: 0, num_storage_textures: 0,
-        num_storage_buffers: 0, num_uniform_buffers: 0
-    }) >>>
-    $t4_fs := dev.shader(&gpu.ShaderDesc{
-        stage: gpu.STAGE_FRAGMENT, format: gpu.SHADER_MSL, entrypoint: "main0",
-        code: str_to_u8(t4_fs_src), num_samplers: 4, num_storage_textures: 0,
-        num_storage_buffers: 0, num_uniform_buffers: 0
-    }) >>>
-    $t4_gp := dev.graphics_pipeline(&gpu.GraphicsPipelineDesc{
-        vertex_shader: t4_vs.id(),
-        fragment_shader: t4_fs.id(),
-        vertex_buffers: [gpu.VertexBufferDesc{slot: 0, pitch: 8, instance_step: false}],
-        vertex_attrs: [gpu.VertexAttrDesc{location: 0, buffer_slot: 0, format: gpu.VTX_F32X2, offset: 0}],
-        color_targets: [gpu.ColorTargetDesc{format: gpu.RGBA8_UNORM, blend_mode: gpu.BLEND_NONE}],
-        has_depth: false, depth_format: gpu.DEPTH32_FLOAT, depth_test: false, depth_write: false,
-        depth_compare: gpu.CMP_ALWAYS, topology: gpu.PRIM_TRIANGLE_LIST,
-        cull_mode: gpu.CULL_NONE, front_face: gpu.FRONT_CCW
-    }) >>>
-    $t0 := dev.texture_2d(gpu.Texture2DDesc{format: gpu.RGBA8_UNORM, width: 2, height: 2, levels: 1, usage: gpu.TEX_SAMPLER}) >>>
-    $t1 := dev.texture_2d(gpu.Texture2DDesc{format: gpu.RGBA8_UNORM, width: 2, height: 2, levels: 1, usage: gpu.TEX_SAMPLER}) >>>
-    $t2 := dev.texture_2d(gpu.Texture2DDesc{format: gpu.RGBA8_UNORM, width: 2, height: 2, levels: 1, usage: gpu.TEX_SAMPLER}) >>>
-    $t3 := dev.texture_2d(gpu.Texture2DDesc{format: gpu.RGBA8_UNORM, width: 2, height: 2, levels: 1, usage: gpu.TEX_SAMPLER}) >>>
+    t4_vs_code := str_to_u8(t4_vs_src)
+    t4_fs_code := str_to_u8(t4_fs_src)
+    $t4_vs := dev.shader(&std_gpu.ShaderDesc{
+        stage: xgpu.STAGE_VERTEX, format: xgpu.SHADER_MSL, entrypoint: "main0",
+        samplers: 0, uniform_sizes: []int{}
+    }, &t4_vs_code) >>>
+    $t4_fs := dev.shader(&std_gpu.ShaderDesc{
+        stage: xgpu.STAGE_FRAGMENT, format: xgpu.SHADER_MSL, entrypoint: "main0",
+        samplers: 4, uniform_sizes: []int{}
+    }, &t4_fs_code) >>>
+    $t4_desc := xgpu.pipeline_defaults(xgpu.RGBA8_UNORM)
+    t4_desc.vertex_buffers = [std_gpu.VertexBufferLayout{slot: 0, stride: 8, rate: xgpu.PER_VERTEX}]
+    t4_desc.attributes = [std_gpu.VertexAttribute{location: 0, slot: 0, format: xgpu.FLOAT2, offset: 0}]
+    $t4_gp := dev.graphics_pipeline(&t4_vs, &t4_fs, &t4_desc) >>>
+    $t0 := dev.texture_2d(std_gpu.Texture2DDesc{format: xgpu.RGBA8_UNORM, width: 2, height: 2, levels: 1, usage: xgpu.TEX_SAMPLED}) >>>
+    $t1 := dev.texture_2d(std_gpu.Texture2DDesc{format: xgpu.RGBA8_UNORM, width: 2, height: 2, levels: 1, usage: xgpu.TEX_SAMPLED}) >>>
+    $t2 := dev.texture_2d(std_gpu.Texture2DDesc{format: xgpu.RGBA8_UNORM, width: 2, height: 2, levels: 1, usage: xgpu.TEX_SAMPLED}) >>>
+    $t3 := dev.texture_2d(std_gpu.Texture2DDesc{format: xgpu.RGBA8_UNORM, width: 2, height: 2, levels: 1, usage: xgpu.TEX_SAMPLED}) >>>
     $pt0 := []u8{}
     $pt1 := []u8{}
     $pt2 := []u8{}
@@ -394,53 +385,45 @@ fn run_tests() int {
     push_u32_le($&v4b, 0xBF800000)
     push_u32_le($&v4b, 0xBF800000)
     push_u32_le($&v4b, 0x40400000)
-    $v4_buf := dev.buffer(v4b.len, gpu.BUFFER_VERTEX) >>>
+    $v4_buf := dev.buffer(v4b.len, xgpu.BUFFER_VERTEX) >>>
     $uv4 := dev.upload(&v4_buf, 0, &v4b) >>>
     _ := uv4.wait() >>>
     $i4b := [u8(0), u8(0), u8(1), u8(0), u8(2), u8(0)]
-    $i4_buf := dev.buffer(6, gpu.BUFFER_INDEX) >>>
+    $i4_buf := dev.buffer(6, xgpu.BUFFER_INDEX) >>>
     $ui4 := dev.upload(&i4_buf, 0, &i4b) >>>
     _ := ui4.wait() >>>
-    $rt4 := dev.texture_2d(gpu.Texture2DDesc{format: gpu.RGBA8_UNORM, width: 4, height: 4, levels: 1, usage: gpu.TEX_COLOR_TARGET | gpu.TEX_SAMPLER}) >>>
+    $rt4 := dev.texture_2d(std_gpu.Texture2DDesc{format: xgpu.RGBA8_UNORM, width: 4, height: 4, levels: 1, usage: xgpu.TEX_COLOR_TARGET | xgpu.TEX_SAMPLED}) >>>
 
     // Cancelled command encoder with bound index buffer
+    $rt4_view := rt4.view(0) >>>
     $cmd_cancel := dev.command_encoder() >>>
-    $rp_cancel := cmd_cancel.begin_render(
-        &[gpu.color_target_clear(rt4.id(), 0.0, 0.0, 0.0, 1.0)],
-        &gpu.DepthTargetInfo{texture_id: 0, load_op: gpu.LOAD_DONT_CARE, store_op: gpu.STORE_DONT_CARE, clear_depth: 1.0},
-        false
-    ) >>>
-    _ := rp_cancel.bind_pipeline(&t4_gp) >>>
-    _ := rp_cancel.bind_index_buffer(&i4_buf, 0, false) >>>
+    $rp_cancel := cmd_cancel.begin_render(xgpu.color_clear(rt4_view, 0.0, 0.0, 0.0, 1.0), xgpu.no_depth()) >>>
+    _ := rp_cancel.pipeline(&t4_gp) >>>
+    _ := rp_cancel.index_buffer(&i4_buf, 0, xgpu.INDEX16) >>>
     _ := rp_cancel.end() >>>
-    _ := cmd_cancel.cancel() >>>
+    _ := cmd_cancel.close() >>>
 
     $cmd5 := dev.command_encoder() >>>
-    $rp5 := cmd5.begin_render(
-        &[gpu.color_target_clear(rt4.id(), 0.0, 0.0, 0.0, 1.0)],
-        &gpu.DepthTargetInfo{texture_id: 0, load_op: gpu.LOAD_DONT_CARE, store_op: gpu.STORE_DONT_CARE, clear_depth: 1.0},
-        false
-    ) >>>
-    _ := rp5.bind_pipeline(&t4_gp) >>>
-    _ := rp5.set_viewport(0.0, 0.0, 4.0, 4.0, 0.0, 1.0) >>>
-    _ := rp5.set_scissor(0, 0, 4, 4) >>>
-    _ := rp5.bind_vertex_buffer(0, &v4_buf, 0) >>>
-    _ := rp5.bind_fragment_sampler(0, &t0, &samp) >>>
-    _ := rp5.bind_fragment_sampler(1, &t1, &samp) >>>
-    _ := rp5.bind_fragment_sampler(2, &t2, &samp) >>>
-    _ := rp5.bind_fragment_sampler(3, &t3, &samp) >>>
-    _ := rp5.draw(3, 0) >>>
-    // Redundant dedup + indexed draw
-    _ := rp5.bind_pipeline(&t4_gp) >>>
-    _ := rp5.set_viewport(0.0, 0.0, 4.0, 4.0, 0.0, 1.0) >>>
-    _ := rp5.set_scissor(0, 0, 4, 4) >>>
-    _ := rp5.bind_vertex_buffer(0, &v4_buf, 0) >>>
-    _ := rp5.bind_fragment_sampler(0, &t0, &samp) >>>
-    _ := rp5.bind_fragment_sampler(1, &t1, &samp) >>>
-    _ := rp5.bind_fragment_sampler(2, &t2, &samp) >>>
-    _ := rp5.bind_fragment_sampler(3, &t3, &samp) >>>
-    _ := rp5.bind_index_buffer(&i4_buf, 0, false) >>>
-    _ := rp5.draw_indexed(3, 0) >>>
+    $rp5 := cmd5.begin_render(xgpu.color_clear(rt4_view, 0.0, 0.0, 0.0, 1.0), xgpu.no_depth()) >>>
+    _ := rp5.pipeline(&t4_gp) >>>
+    _ := rp5.viewport(0, 0, 4, 4) >>>
+    _ := rp5.scissor(0, 0, 4, 4) >>>
+    _ := rp5.vertex_buffer(0, &v4_buf, 0) >>>
+    _ := rp5.sampler(xgpu.STAGE_FRAGMENT, 0, &t0, &samp) >>>
+    _ := rp5.sampler(xgpu.STAGE_FRAGMENT, 1, &t1, &samp) >>>
+    _ := rp5.sampler(xgpu.STAGE_FRAGMENT, 2, &t2, &samp) >>>
+    _ := rp5.sampler(xgpu.STAGE_FRAGMENT, 3, &t3, &samp) >>>
+    _ := rp5.draw(3, 0, 1, 0) >>>
+    _ := rp5.pipeline(&t4_gp) >>>
+    _ := rp5.viewport(0, 0, 4, 4) >>>
+    _ := rp5.scissor(0, 0, 4, 4) >>>
+    _ := rp5.vertex_buffer(0, &v4_buf, 0) >>>
+    _ := rp5.sampler(xgpu.STAGE_FRAGMENT, 0, &t0, &samp) >>>
+    _ := rp5.sampler(xgpu.STAGE_FRAGMENT, 1, &t1, &samp) >>>
+    _ := rp5.sampler(xgpu.STAGE_FRAGMENT, 2, &t2, &samp) >>>
+    _ := rp5.sampler(xgpu.STAGE_FRAGMENT, 3, &t3, &samp) >>>
+    _ := rp5.index_buffer(&i4_buf, 0, xgpu.INDEX16) >>>
+    _ := rp5.draw_indexed(3, 0, 0, 1, 0) >>>
     _ := rp5.end() >>>
     $f5 := cmd5.submit() >>>
     _ := f5.wait() >>>
@@ -452,17 +435,17 @@ fn run_tests() int {
     println("[PASS] 4-sampler range batching + shadow dedup + indexed draw + cancel")
 
     // 8. In-flight deferred buffer destruction before fence.wait()
-    $def_src := dev.buffer(256 * 4, gpu.BUFFER_COMPUTE_STORAGE_READ) >>>
-    $def_dst := dev.buffer(256 * 4, gpu.BUFFER_COMPUTE_STORAGE_WRITE) >>>
+    $def_src := dev.buffer(256 * 4, xgpu.BUFFER_COMPUTE_STORAGE_READ) >>>
+    $def_dst := dev.buffer(256 * 4, xgpu.BUFFER_COMPUTE_STORAGE_WRITE) >>>
     $udef := dev.upload(&def_src, 0, &in_bytes) >>>
     _ := udef.wait() >>>
     $cmd_def := dev.command_encoder() >>>
-    $kp_def := cmd_def.begin_compute() >>>
-    _ := kp_def.bind_pipeline(&cs_pipe) >>>
-    _ := kp_def.push_uniform(0, &unif) >>>
-    _ := kp_def.bind_storage_buffer(0, &def_src) >>>
-    _ := kp_def.bind_storage_buffer(1, &def_dst) >>>
-    _ := kp_def.dispatch(4, 1, 1, 64, 1, 1) >>>
+    $kp_def := cmd_def.begin_compute(&[std_gpu.write_buffer(&def_dst, false)]) >>>
+    _ := kp_def.pipeline(&cs_pipe) >>>
+    _ := kp_def.uniform(0, &unif) >>>
+    _ := kp_def.read_buffer(0, &def_src) >>>
+    _ := kp_def.write_buffer(0, &def_dst) >>>
+    _ := kp_def.dispatch(4, 1, 1) >>>
     _ := kp_def.end() >>>
     $f_def := cmd_def.submit() >>>
     _ := def_src.close() >>>
@@ -475,29 +458,24 @@ fn run_tests() int {
     _ := def_dst.close() >>>
     println("[PASS] In-flight deferred buffer destruction before fence.wait()")
 
-    // 9. Multi-frame swapchain pacing (5 consecutive frames without per-frame wait)
-    $w2 := window.open(&window.Options{
+    // 9. Multi-frame swapchain pacing (5 consecutive frames immediate)
+    $w2 := xwin.open(&xwin.Options{
         title: "xudl Pacing Test", width: 256, height: 192,
-        resizable: false, high_pixel_density: true, hidden: true, borderless: false, always_on_top: false
+        resizable: false, high_pixel_density: true, hidden: true, borderless: false
     }) >>>
-    $sw2 := dev.swapchain(&w2, gpu.PRESENT_IMMEDIATE) >>>
+    $sw2 := xgpu.open_surface(&dev, &w2, xgpu.PRESENT_IMMEDIATE) >>>
     for fi in 0:5 {
-        $cmdp := dev.command_encoder() >>>
-        ptid := cmdp.acquire_swapchain(&sw2) >>>
-        $rpp := cmdp.begin_render(
-            &[gpu.color_target_clear(ptid, 0.2, 0.5, 0.7, 1.0)],
-            &gpu.DepthTargetInfo{texture_id: 0, load_op: gpu.LOAD_DONT_CARE, store_op: gpu.STORE_DONT_CARE, clear_depth: 1.0},
-            false
-        ) >>>
+        $frp := sw2.acquire() >>>
+        assert(frp.has_image())
+        $rpp := frp.begin_render(xgpu.CLEAR, std_gpu.Color{r: 0.2, g: 0.5, b: 0.7, a: 1.0}, xgpu.no_depth()) >>>
         _ := rpp.end() >>>
-        $fp := cmdp.submit() >>>
+        $fp := frp.present() >>>
         if fi == 4 { _ := fp.wait() >>> }
     }
     _ := sw2.close() >>>
     _ := w2.close() >>>
     println("[PASS] Multi-frame swapchain pacing (5 frames immediate)")
 
-    dev.wait_idle() >>>
     _ := dev.close()
     if fails > 0 { << 1 }
     println("ALL M3 METAL GPU TESTS PASSED")

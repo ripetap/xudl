@@ -1,9 +1,9 @@
 @main
 
-core #"github.com/xulang-org/xudl/core"
-events #"github.com/xulang-org/xudl/events"
-window #"github.com/xulang-org/xudl/window"
-surface #"github.com/xulang-org/xudl/surface"
+core #"github.com/xu-language/xudl/core"
+events #"github.com/xu-language/xudl/events"
+xwin #"github.com/xu-language/xudl/window"
+surface #"github.com/xu-language/xudl/surface"
 #os
 
 fn has_smoke_flag() bool {
@@ -32,38 +32,37 @@ fn draw_gradient_frame(surf $&surface.SoftwareSurface, tick int) {
 }
 
 fn run_demo(smoke bool) int {
-    opts := window.Options{
+    opts := xwin.Options{
         title: "xudl M1 Window + Software Surface",
         width: 640,
         height: 400,
         resizable: true,
         high_pixel_density: true,
         hidden: smoke,
-        borderless: false,
-        always_on_top: false
+        borderless: false
     }
-    $w := window.open(&opts) >>>
-    assert(window.live_count() >= 1)
+    $w := xwin.open(&opts) >>>
+    assert(xwin.live_count() >= 1)
 
     // Test desktop controls
     w.set_title("xudl M1 Verified") >>>
     w.set_min_size(320, 200) >>>
     w.set_bordered(false) >>>
     w.set_bordered(true) >>>
-    w.set_hit_test_margins(&window.HitTestMargins{titlebar_height: 36, resize_border: 6, drag_exclude_right: 120, enabled: true}) >>>
+    w.set_hit_test_margins(&xwin.HitTestMargins{titlebar_height: 36, resize_border: 6, drag_exclude_right: 120, enabled: true}) >>>
 
     // Test clipboard roundtrip
-    prev_clip := window.clipboard_text()
-    window.set_clipboard_text("xudl_clipboard_ok") >>>
-    got_clip := window.clipboard_text()
+    prev_clip := xwin.clipboard_text()
+    xwin.set_clipboard_text("xudl_clipboard_ok") >>>
+    got_clip := xwin.clipboard_text()
     assert(got_clip == "xudl_clipboard_ok")
     if prev_clip.len > 0 {
-        _ := window.set_clipboard_text(prev_clip) >>> (_) { << 0 }
+        _ := xwin.set_clipboard_text(prev_clip) >>> (_) { << 0 }
     }
 
     // Test cursors + text input area
-    window.set_cursor(window.CURSOR_HAND) >>>
-    window.set_cursor(window.CURSOR_ARROW) >>>
+    xwin.set_cursor(xwin.CURSOR_HAND) >>>
+    xwin.set_cursor(xwin.CURSOR_ARROW) >>>
     w.start_text_input() >>>
     assert(w.text_input_active())
     w.set_text_input_area(48, 48, 2, 20) >>>
@@ -79,17 +78,17 @@ fn run_demo(smoke bool) int {
         for tick in 0:3 {
             draw_gradient_frame($&surf, tick)
             surf.present(&w) >>>
-            _ := window.pump() >>>
+            _ := xwin.pump() >>>
         }
         w.close() >>>
-        assert(window.live_count() == 0)
+        assert(xwin.live_count() == 0)
         println("PASS: M1 window_surface_demo --smoke")
         << 0
     }
 
     $tick := 0
     while true {
-        _ := window.pump() >>>
+        _ := xwin.pump() >>>
         $quit := false
         while true {
             ev := w.poll()

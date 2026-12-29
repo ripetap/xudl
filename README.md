@@ -1,28 +1,27 @@
-# `xudl` — Pure-Xu Platform Extension & Cross-Platform Incubation Layer
+# `xudl` — Pure-Xu Platform Extension & Ergonomics Layer
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-`xudl` (`github.com/xulang-org/xudl`) complements the Xu standard library's pure-Xu `#internal/platform` driver under **Plan B**:
+`xudl` (`github.com/xu-language/xudl`) is a slim pure-Xu extension layer built on top of the Xu standard library's `#internal/platform` driver under **Plan B**:
 
-- **Core in `xu` stdlib (`#internal/platform`)**: `#window` (including `desktop.xu` borderless/hit-test/clipboard/cursors), `#audio/stream` (`CoreAudio` / `dummy` + `submit_pcm16_i64`), `#gpu`, `#gpu/soft`, and `#gpu/video` run in pure Xu with **zero `libSDL3` dependency**.
-- **`xudl` scope**: `input` (gamepad/rumble), `sys` (displays, power, theme/locale, dialogs, URL), `app` (main-thread loop helpers), `compat` (downstream migration helpers for `horizon`, `xum`, `nexus`), and cross-platform Vulkan/D3D12 backend incubation.
-- **Zero `libSDL3` & zero C/ObjC source files**: all OS calls go through Xu `#ffi` and Ring-3 XuOS syscalls.
+- **Core delegated to `xu` stdlib (`#window`, `#audio/stream`, `#gpu`, `#gpu/layout`, `#gpu/video`)**: zero duplicate OS window/audio/GPU drivers, zero `libSDL3` dependency, zero C/ObjC source files.
+- **Unique `xudl` OS extensions (`backend/*_ext.xu`)**: `input` (gamepad polling & rumble), `sys` (displays, power/battery, theme, locale, native dialogs, URL open), `audio.list_devices()`, and `app.is_main_thread()`.
+- **Utilities**: lock-free SPSC ring buffer (`core/ring.xu`), O(1) ring event queue with touch tracking (`events`), software RGBA8 framebuffer (`surface`), and nanosecond frame pacing (`app`).
 
 ## Packages
 
 | Package | Responsibility |
 | :--- | :--- |
-| `core` | Geometry (`Rect`, `FRect`, `Color`), pixel format conversions & blitting, monotonic clock, lock-free C-heap `SpscRing`, backend error slots |
-| `events` | Portable HID scancode/keycode maps (macOS/Linux/Windows), mouse/touch/gamepad constants, bounded UTF-8/IME-validated `Queue` |
-| `backend` | Shared cross-platform descriptor contract + OS backends (`$macos`, `$linux`, `$windows`, `$xuos`) |
-| `window` | Window lifecycle, HiDPI, safe area, borderless `HitTest`, `LiveResize`, IME text input, relative pointer, clipboard, cursors |
-| `surface` | Zero-GPU RGBA8 software framebuffer presentation (`CGImage`/`CALayer`, `wl_shm`/`XPutImage`, `StretchDIBits`, XuOS zero-copy ring) |
-| `audio` | Low-latency PCM16/F32 audio playback streams (`CoreAudio`, `ALSA`/`PipeWire`, `WASAPI`, plus deterministic `dummy` driver) |
-| `gpu` | Explicit modern GPU abstraction (`Device`, `Buffer`, `TransferBuffer`, `Texture`/`3D`/`Array`/`Cube`, `Sampler`, `Shader`, `GraphicsPipeline`, `ComputePipeline`, `CommandEncoder`, `Swapchain`, `Fence`, `Readback`, `layout`, `video`) |
-| `input` | Gamepad enumeration/polling & rumble (`GameController`, Linux `jsdev`, Windows `XInput`) |
+| `core` | Geometry (`Rect`, `FRect`, `Color`), pixel format conversions & blitting, monotonic clock (`sleep_ns`/`sleep_ms`/`FramePacer`), lock-free C-heap `SpscRing`, process-local error slot |
+| `events` | Portable HID scancode/keycode maps (macOS/Linux/Windows), gamepad constants, `#window/events` adapter (`from_stdlib`), O(1) circular UTF-8/IME-validated `Queue` with touch tracking |
+| `backend` | Minimal 11-function OS extension contract (`$macos` / `$linux` / `$windows` / `$xuos`) for input, sys, audio device enumeration, and main-thread checks |
+| `window` | Thin wrapper over `#window` exposing `scale`/`bordered`/`resizable` state fields and `xudl/events.Event` polling |
+| `surface` | Pure-Xu RGBA8 `SoftwareSurface` presentation via `#window.present_rgba` |
+| `audio` | Wrapper over `#audio/stream` plus `list_devices()` via `backend` |
+| `gpu` | Re-exports `#gpu`, `#gpu/layout`, and `#gpu/video` constants/helpers, bridges `xudl/window.Window` to `#gpu.Surface`, and provides `probe_compute_caps()` / LUT3D helpers |
+| `input` | Gamepad enumeration/polling & rumble (`GameController`, Linux `jsdev` non-blocking reads, Windows `XInput` mapped to `PAD_*`) |
 | `sys` | Displays, power/battery status, system theme/locale, native message boxes & file dialogs, URL open |
-| `app` | Main-thread guard & frame-paced application loop helpers |
-| `compat` | Drop-in cutover helpers for `horizon`, `nexus`, and `xum` |
+| `app` | Main-thread guard (`is_main_thread`) & nanosecond-paced `pump_and_pace` loop helper |
 
 ## Quick Start
 
@@ -33,12 +32,11 @@ make check
 make build-targets
 ```
 
-## Documentation & Ecosystem Cutover
+## Documentation
 
-- [SDL3 Parity Matrix](docs/SDL3_PARITY.md) — complete capability mapping against `xu/src/internal/sdl/abi.xu`, `horizon`, `xum`, and `nexus`.
-- [Ecosystem Migration Guide](docs/ECOSYSTEM_MIGRATION.md) — step-by-step instructions to switch `xu`, `horizon`, `xum`, and `nexus` (including retiring `nexus_audio.xulib` and `libSDL3`) to `xudl`.
-- [Ecosystem Switch Smoke](examples/ecosystem_switch_smoke.xu) — single-binary end-to-end smoke test covering `horizon` desktop host, `xum` headless GPU compute, `nexus` 3D GPU + `compat/nexus_audio`, and peripherals/sys queries across all targets.
-
+- [Architecture](ARCHITECTURE.md) — Plan B slim layering rules and stdlib delegation.
+- [SDL3 Parity Matrix](docs/SDL3_PARITY.md) — capability mapping across `xu` stdlib `#internal/platform` and `xudl`.
+- [Integration Smoke](examples/integration_smoke.xu) — single-binary end-to-end smoke test covering `window`/`surface`/`app`, `gpu` compute & graphics, `audio`, `input`, `events`, and `sys`.
 
 ## References & Acknowledgments
 

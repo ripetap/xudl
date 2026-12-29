@@ -28,7 +28,7 @@ smoke:
 	$(XU) run examples/audio_synth_demo.xu -- --smoke
 	$(XU) run examples/metal_triangle_demo.xu -- --smoke
 	$(XU) run examples/sys_dialogs_demo.xu -- --smoke
-	$(XU) run examples/ecosystem_switch_smoke.xu -- --smoke
+	$(XU) run examples/integration_smoke.xu -- --smoke
 
 examples:
 	@mkdir -p build
@@ -36,12 +36,12 @@ examples:
 	$(XU) build examples/audio_synth_demo.xu -o build/audio_synth_demo
 	$(XU) build examples/metal_triangle_demo.xu -o build/metal_triangle_demo
 	$(XU) build examples/sys_dialogs_demo.xu -o build/sys_dialogs_demo
-	$(XU) build examples/ecosystem_switch_smoke.xu -o build/ecosystem_switch_smoke
+	$(XU) build examples/integration_smoke.xu -o build/integration_smoke
 
 check:
 	@for t in $(CHECK_TARGETS); do \
 		echo "=== xu check --target=$$t ==="; \
-		$(XU) check --target=$$t examples/ecosystem_switch_smoke.xu || exit 1; \
+		$(XU) check --target=$$t examples/integration_smoke.xu || exit 1; \
 	done
 	@echo "PASS: all 10 targets checked cleanly"
 
@@ -49,7 +49,7 @@ build-targets:
 	@mkdir -p build/targets
 	@for t in $(BUILD_TARGETS); do \
 		echo "=== xu build --target=$$t ==="; \
-		$(XU) build --target=$$t examples/ecosystem_switch_smoke.xu -o build/targets/ecosystem_$$t || exit 1; \
+		$(XU) build --target=$$t examples/integration_smoke.xu -o build/targets/integration_$$t || exit 1; \
 	done
 	@echo "PASS: all 8 native targets built cleanly"
 

@@ -1,9 +1,9 @@
-@"github.com/xulang-org/xudl/core"
+@"github.com/xu-language/xudl/core"
 
 #errors
 #ffi
 
-const SLOT_ERR_KEY = "github.com/xulang-org/xudl/core/error"
+const SLOT_ERR_KEY = "github.com/xu-language/xudl/core/error"
 const ERR_CAP = 1024
 const ERR_OFF_LEN = 0
 const ERR_OFF_BYTES = 8
@@ -41,12 +41,10 @@ pub fn take_error() string {
     unsafe {
         p := err_blob()
         if ffi.is_null(p) { << "" }
-        n := ffi.read_i64(p, ERR_OFF_LEN)
+        $n := ffi.read_i64(p, ERR_OFF_LEN)
         if n <= 0 { << "" }
-        $out := ""
-        for i in 0:n {
-            out.push_str(string_from_byte(int(ffi.read_u8(p, ERR_OFF_BYTES + i))))
-        }
+        if n > ERR_CAP - 1 { n = ERR_CAP - 1 }
+        out := ffi.string_n(ffi.offset(p, ERR_OFF_BYTES), n)
         ffi.write_i64(p, ERR_OFF_LEN, 0)
         ffi.write_u8(p, ERR_OFF_BYTES, u8(0))
         << out

@@ -1,28 +1,27 @@
-# `xudl` — 纯 Xu 平台扩展与跨平台孵化层
+# `xudl` — 纯 Xu 平台扩展与上层辅助库
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-`xudl`（`github.com/xulang-org/xudl`）在 **Plan B** 方案下补充 Xu 标准库的纯 Xu `#internal/platform` 驱动：
+`xudl`（`github.com/xu-language/xudl`）是基于 **Plan B** 架构的轻量级纯 Xu 平台扩展层，直接复用 Xu 标准库 `#internal/platform` 驱动：
 
-- **`xu` 标准库中的核心部分（`#internal/platform`）**：`#window`（含 `desktop.xu` 无边框/命中测试/剪贴板/光标）、`#audio/stream`（`CoreAudio` / `dummy` + `submit_pcm16_i64`）、`#gpu`、`#gpu/soft` 与 `#gpu/video` 均以纯 Xu 运行，**零 `libSDL3` 依赖**。
-- **`xudl` 职责范围**：`input`（手柄/震动）、`sys`（显示器、电源、主题/区域设置、对话框、URL）、`app`（主线程循环辅助工具）、`compat`（面向 `horizon`、`xum`、`nexus` 的下游迁移辅助模块），以及跨平台 Vulkan/D3D12 后端孵化。
-- **零 `libSDL3` 且零 C/ObjC 源文件**：所有操作系统调用均通过 Xu `#ffi` 与 Ring-3 XuOS 系统调用完成。
+- **核心能力委托给 `xu` 标准库（`#window`、`#audio/stream`、`#gpu`、`#gpu/layout`、`#gpu/video`）**：零重复底层驱动代码、零 `libSDL3` 依赖、零 C/ObjC 源码文件。
+- **`xudl` 独有系统扩展（`backend/*_ext.xu`）**：`input`（手柄轮询与震动）、`sys`（显示器、电源/电池、系统主题、区域语言、原生弹窗/文件对话框、打开 URL）、`audio.list_devices()` 与 `app.is_main_thread()`。
+- **基础工具**：无锁 C 堆 SPSC 环形缓冲（`core/ring.xu`）、支持触控追踪的 O(1) 环形事件队列（`events`）、纯 Xu RGBA8 软件帧缓冲（`surface`）与纳秒级帧率节拍（`app`）。
 
-## 包结构
+## 包概览
 
-| 包名 | 职责 |
+| 包 | 职责 |
 | :--- | :--- |
-| `core` | 几何类型（`Rect`、`FRect`、`Color`）、像素格式转换与位块传输（blitting）、单调时钟、无锁 C 堆 `SpscRing`、后端错误槽 |
-| `events` | 可移植 HID 扫描码/键码映射（macOS/Linux/Windows）、鼠标/触控/手柄常量、有界且经 UTF-8/IME 校验的 `Queue` |
-| `backend` | 共享跨平台描述符契约与各操作系统后端（`$macos`、`$linux`、`$windows`、`$xuos`） |
-| `window` | 窗口生命周期、HiDPI、安全区域、无边框 `HitTest`、`LiveResize`、IME 文本输入、相对指针、剪贴板、光标 |
-| `surface` | 零 GPU RGBA8 软件帧缓冲呈现（`CGImage`/`CALayer`、`wl_shm`/`XPutImage`、`StretchDIBits`、XuOS 零拷贝环形缓冲） |
-| `audio` | 低延迟 PCM16/F32 音频播放流（`CoreAudio`、`ALSA`/`PipeWire`、`WASAPI` 及确定性 `dummy` 驱动） |
-| `gpu` | 显式现代 GPU 抽象（`Device`、`Buffer`、`TransferBuffer`、`Texture`/`3D`/`Array`/`Cube`、`Sampler`、`Shader`、`GraphicsPipeline`、`ComputePipeline`、`CommandEncoder`、`Swapchain`、`Fence`、`Readback`、`layout`、`video`） |
-| `input` | 游戏手柄枚举/轮询与震动（`GameController`、Linux `jsdev`、Windows `XInput`） |
-| `sys` | 显示器、电源/电池状态、系统主题/区域设置、原生消息框与文件对话框、URL 打开 |
-| `app` | 主线程守卫与按帧步调控制的应用循环辅助工具 |
-| `compat` | 面向 `horizon`、`nexus` 与 `xum` 的直接替换切换辅助模块 |
+| `core` | 几何（`Rect`、`FRect`、`Color`）、像素转换与位图块拷贝、单调时钟（`sleep_ns`/`sleep_ms`/`FramePacer`）、无锁 C 堆 `SpscRing`、错误槽 |
+| `events` | 可移植 HID 键码映射（macOS/Linux/Windows）、手柄常量、`#window/events` 转换（`from_stdlib`）、O(1) 环形 UTF-8/IME 校验事件队列（含触控追踪） |
+| `backend` | 精简的 11 函数跨平台系统扩展契约（`$macos` / `$linux` / `$windows` / `$xuos`） |
+| `window` | `#window` 薄封装，补充 `scale`/`bordered`/`resizable` 状态与 `xudl/events.Event` 转换 |
+| `surface` | 纯 Xu RGBA8 `SoftwareSurface`，直接经由 `#window.present_rgba` 呈递 |
+| `audio` | `#audio/stream` 封装，叠加 `backend` 提供的 `list_devices()` |
+| `gpu` | 透传 `#gpu` / `#gpu/layout` / `#gpu/video` 常量与辅助函数，桥接 `xudl/window.Window` 到 `#gpu.Surface`，提供 `probe_compute_caps()` 与 LUT3D 辅助 |
+| `input` | 手柄枚举/轮询与震动（`GameController`、Linux `jsdev` 非阻塞读取、Windows `XInput` 并映射至 `PAD_*`） |
+| `sys` | 显示器、电源/电池状态、主题/语言、弹窗与文件对话框、打开 URL |
+| `app` | 主线程检测（`is_main_thread`）与纳秒级控帧循环辅助（`pump_and_pace`） |
 
 ## 快速开始
 
@@ -33,17 +32,16 @@ make check
 make build-targets
 ```
 
-## 文档与生态切换
+## 文档
 
-- [SDL3 对齐矩阵](docs/SDL3_PARITY.md) — 对照 `xu/src/internal/sdl/abi.xu`、`horizon`、`xum` 与 `nexus` 的完整能力映射。
-- [生态迁移指南](docs/ECOSYSTEM_MIGRATION.md) — 将 `xu`、`horizon`、`xum` 与 `nexus`（包括退役 `nexus_audio.xulib` 和 `libSDL3`）切换至 `xudl` 的分步说明。
-- [生态切换冒烟测试](examples/ecosystem_switch_smoke.xu) — 单二进制端到端冒烟测试，覆盖全目标平台上的 `horizon` 桌面宿主、`xum` 无头 GPU 计算、`nexus` 3D GPU + `compat/nexus_audio` 以及外设/系统查询。
-
+- [架构说明](ARCHITECTURE.md) — Plan B 瘦身层次规则与标准库委托关系。
+- [SDL3 能力对照矩阵](docs/SDL3_PARITY.md) — `xu` 标准库 `#internal/platform` 与 `xudl` 的能力映射。
+- [集成冒烟测试](examples/integration_smoke.xu) — 单文件端到端覆盖 `window`/`surface`/`app`、`gpu` 计算与图形、`audio`、`input`、`events` 和 `sys`。
 
 ## 参考文献与致谢
 
-本仓库涉及的学术论文、技术规范与开放标准完整致谢清单见 [REFERENCES.md](REFERENCES.md)（每次正式发布前强制核对并更新）。
+请参见 [REFERENCES.md](REFERENCES.md) 获取本仓库引用的学术论文、技术规范与标准（每次发布前审计更新）。
 
 ## 许可证
 
-本项目采用 [Xu Commercial License 1.0](LICENSE) 商业授权协议（个人学习、非商业与评估用途免费；任何商业、企业、生产环境使用及 AI/ML 训练与数据挖掘均需获取书面商业授权，详见 [xulang.org](https://xulang.org)）。
+基于 [Xu Commercial License 1.0](LICENSE) 许可（个人、非商业与评估用途免费；商业、生产及 AI/ML 训练用途需单独书面商业授权，详见 [xulang.org](https://xulang.org)）。
