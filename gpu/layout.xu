@@ -1,4 +1,4 @@
-@"github.com/xu-language/xudl/gpu"
+@"github.com/ripetap/xudl/gpu"
 
 // Re-exports all 27 pixel format constants and layout builders from Xu stdlib #gpu/layout.
 

@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-`xudl` (`github.com/xu-language/xudl`) is a slim pure-Xu extension layer built on top of the Xu standard library's `#internal/platform` driver under **Plan B**:
+`xudl` (`github.com/ripetap/xudl`) is a slim pure-Xu extension layer built on top of the Xu standard library's `#internal/platform` driver under **Plan B**:
 
 - **Core delegated to `xu` stdlib (`#window`, `#audio/stream`, `#gpu`, `#gpu/layout`, `#gpu/video`)**: zero duplicate OS window/audio/GPU drivers, zero `libSDL3` dependency, zero C/ObjC source files.
 - **Unique `xudl` OS extensions (`backend/*_ext.xu`)**: `input` (gamepad polling & rumble), `sys` (displays, power/battery, theme, locale, native dialogs, URL open), `audio.list_devices()`, and `app.is_main_thread()`.

@@ -2,7 +2,7 @@
 
 > **Maintenance Rule**: This file is audited and updated before every release (and whenever new algorithms, papers, protocols, or technical standards are introduced).
 
-**`xudl`** (`github.com/xu-language/xudl`) provides a slim pure-Xu peripheral, system-utility, and ergonomics layer built atop Xu stdlib (`#window`, `#audio/stream`, `#gpu`), informed by the following platform APIs and open specifications.
+**`xudl`** (`github.com/ripetap/xudl`) provides a slim pure-Xu peripheral, system-utility, and ergonomics layer built atop Xu stdlib (`#window`, `#audio/stream`, `#gpu`), informed by the following platform APIs and open specifications.
 
 ## Graphics, Input, Audio & OS Specifications
 

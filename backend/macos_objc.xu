@@ -1,9 +1,9 @@
-@"github.com/xu-language/xudl/backend"
+@"github.com/ripetap/xudl/backend"
 $macos
 
 #ffi
 
-const MACOS_OBJC_SLOT = "github.com/xu-language/xudl/backend/macos/objc"
+const MACOS_OBJC_SLOT = "github.com/ripetap/xudl/backend/macos/objc"
 
 // Slot layout in C heap (bytes)
 // OBJC_OFF_INIT: 0 = uninit, 1 = initializing, 2 = ready, -1 = failed

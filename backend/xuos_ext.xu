@@ -1,9 +1,9 @@
-@"github.com/xu-language/xudl/backend"
+@"github.com/ripetap/xudl/backend"
 $xuos
 
 #core/arch
 #ffi
-core #"github.com/xu-language/xudl/core"
+core #"github.com/ripetap/xudl/core"
 
 // Ring-3 XuOS native OS extensions (zero dynamic linking).
 // Core windowing, framebuffer surface, and audio live in Xu stdlib #internal/platform.

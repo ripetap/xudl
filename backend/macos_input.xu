@@ -1,11 +1,11 @@
-@"github.com/xu-language/xudl/backend"
+@"github.com/ripetap/xudl/backend"
 $macos
 
-core #"github.com/xu-language/xudl/core"
-events #"github.com/xu-language/xudl/events"
+core #"github.com/ripetap/xudl/core"
+events #"github.com/ripetap/xudl/events"
 #ffi
 
-const MACOS_INPUT_SLOT = "github.com/xu-language/xudl/backend/macos/input"
+const MACOS_INPUT_SLOT = "github.com/ripetap/xudl/backend/macos/input"
 
 // IB_INIT: 0 = uninit, 1 = initializing, 2 = ready, -1 = unavailable
 const IB_INIT = 0

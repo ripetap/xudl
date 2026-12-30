@@ -1,7 +1,7 @@
 @main
 
-core #"github.com/xu-language/xudl/core"
-events #"github.com/xu-language/xudl/events"
+core #"github.com/ripetap/xudl/core"
+events #"github.com/ripetap/xudl/events"
 #ffi
 
 fn t_check(name string, cond bool, fails $&int) {

@@ -1,9 +1,9 @@
 @main
 
-app #"github.com/xu-language/xudl/app"
-audio #"github.com/xu-language/xudl/audio"
-input #"github.com/xu-language/xudl/input"
-sys #"github.com/xu-language/xudl/sys"
+app #"github.com/ripetap/xudl/app"
+audio #"github.com/ripetap/xudl/audio"
+input #"github.com/ripetap/xudl/input"
+sys #"github.com/ripetap/xudl/sys"
 
 fn main() int {
     assert(app.is_main_thread())

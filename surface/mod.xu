@@ -1,7 +1,7 @@
-@"github.com/xu-language/xudl/surface"
+@"github.com/ripetap/xudl/surface"
 
-core #"github.com/xu-language/xudl/core"
-win #"github.com/xu-language/xudl/window"
+core #"github.com/ripetap/xudl/core"
+win #"github.com/ripetap/xudl/window"
 #errors
 
 pub struct SoftwareSurface {

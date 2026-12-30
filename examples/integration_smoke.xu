@@ -1,15 +1,15 @@
 @main
 
 std_gpu #gpu
-app #"github.com/xu-language/xudl/app"
-audio #"github.com/xu-language/xudl/audio"
-core #"github.com/xu-language/xudl/core"
-events #"github.com/xu-language/xudl/events"
-xgpu #"github.com/xu-language/xudl/gpu"
-input #"github.com/xu-language/xudl/input"
-surface #"github.com/xu-language/xudl/surface"
-sys #"github.com/xu-language/xudl/sys"
-win #"github.com/xu-language/xudl/window"
+app #"github.com/ripetap/xudl/app"
+audio #"github.com/ripetap/xudl/audio"
+core #"github.com/ripetap/xudl/core"
+events #"github.com/ripetap/xudl/events"
+xgpu #"github.com/ripetap/xudl/gpu"
+input #"github.com/ripetap/xudl/input"
+surface #"github.com/ripetap/xudl/surface"
+sys #"github.com/ripetap/xudl/sys"
+win #"github.com/ripetap/xudl/window"
 #os
 
 fn has_smoke_flag() bool {

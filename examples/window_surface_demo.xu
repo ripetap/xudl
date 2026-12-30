@@ -1,9 +1,9 @@
 @main
 
-core #"github.com/xu-language/xudl/core"
-events #"github.com/xu-language/xudl/events"
-xwin #"github.com/xu-language/xudl/window"
-surface #"github.com/xu-language/xudl/surface"
+core #"github.com/ripetap/xudl/core"
+events #"github.com/ripetap/xudl/events"
+xwin #"github.com/ripetap/xudl/window"
+surface #"github.com/ripetap/xudl/surface"
 #os
 
 fn has_smoke_flag() bool {

@@ -1,11 +1,11 @@
-@"github.com/xu-language/xudl/backend"
+@"github.com/ripetap/xudl/backend"
 $windows
 
-core #"github.com/xu-language/xudl/core"
-events #"github.com/xu-language/xudl/events"
+core #"github.com/ripetap/xudl/core"
+events #"github.com/ripetap/xudl/events"
 #ffi
 
-const WIN_EXT_SLOT = "github.com/xu-language/xudl/backend/windows/ext"
+const WIN_EXT_SLOT = "github.com/ripetap/xudl/backend/windows/ext"
 
 const WE_INIT = 0
 const WE_MAIN_TID = 8

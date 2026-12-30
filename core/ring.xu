@@ -1,4 +1,4 @@
-@"github.com/xu-language/xudl/core"
+@"github.com/ripetap/xudl/core"
 
 // Lock-free C-heap SPSC byte/sample ring buffer.
 // Safe for real-time OS audio callbacks: spsc_read_into performs zero Xu heap

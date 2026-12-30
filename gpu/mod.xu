@@ -1,10 +1,10 @@
-@"github.com/xu-language/xudl/gpu"
+@"github.com/ripetap/xudl/gpu"
 
 // Thin ergonomic layer over Xu stdlib #gpu.
 // Re-exports stdlib constants and bridges xudl/window.Window to #gpu.Surface.
 
 std_gpu #gpu
-win #"github.com/xu-language/xudl/window"
+win #"github.com/ripetap/xudl/window"
 
 // Backends
 pub const AUTO = std_gpu.AUTO

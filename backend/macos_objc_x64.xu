@@ -1,4 +1,4 @@
-@"github.com/xu-language/xudl/backend"
+@"github.com/ripetap/xudl/backend"
 $macos !arm64
 
 #ffi

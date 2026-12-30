@@ -1,11 +1,11 @@
-@"github.com/xu-language/xudl/window"
+@"github.com/ripetap/xudl/window"
 
 // Thin ergonomic wrapper over Xu stdlib #window, bridging events into
 // xudl/events.Event and exposing scale/bordered/resizable state fields.
 
 #errors
 std_win #window
-events #"github.com/xu-language/xudl/events"
+events #"github.com/ripetap/xudl/events"
 
 pub const CURSOR_ARROW = std_win.CURSOR_ARROW
 pub const CURSOR_IBEAM = std_win.CURSOR_IBEAM

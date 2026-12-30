@@ -1,7 +1,7 @@
-@"github.com/xu-language/xudl/sys"
+@"github.com/ripetap/xudl/sys"
 
-be #"github.com/xu-language/xudl/backend"
-core #"github.com/xu-language/xudl/core"
+be #"github.com/ripetap/xudl/backend"
+core #"github.com/ripetap/xudl/core"
 
 pub const THEME_UNKNOWN = be.THEME_UNKNOWN
 pub const THEME_LIGHT = be.THEME_LIGHT

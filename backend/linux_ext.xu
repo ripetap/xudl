@@ -1,14 +1,14 @@
-@"github.com/xu-language/xudl/backend"
+@"github.com/ripetap/xudl/backend"
 $linux
 
-core #"github.com/xu-language/xudl/core"
-events #"github.com/xu-language/xudl/events"
+core #"github.com/ripetap/xudl/core"
+events #"github.com/ripetap/xudl/events"
 #ffi
 #os
 #strconv
 #strings
 
-const LINUX_EXT_SLOT = "github.com/xu-language/xudl/backend/linux/ext"
+const LINUX_EXT_SLOT = "github.com/ripetap/xudl/backend/linux/ext"
 
 // Slot layout
 const LX_INIT = 0

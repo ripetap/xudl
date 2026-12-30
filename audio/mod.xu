@@ -1,10 +1,10 @@
-@"github.com/xu-language/xudl/audio"
+@"github.com/ripetap/xudl/audio"
 
 // Audio playback delegates directly to Xu stdlib #audio/stream.
 // Device enumeration (list_devices) is provided by xudl's OS extension backend.
 
 std_aud #audio/stream
-be #"github.com/xu-language/xudl/backend"
+be #"github.com/ripetap/xudl/backend"
 
 pub const FORMAT_PCM16 = std_aud.FORMAT_PCM16
 pub const FORMAT_F32 = std_aud.FORMAT_F32

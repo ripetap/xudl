@@ -1,7 +1,7 @@
 @main
 
-app #"github.com/xu-language/xudl/app"
-sys #"github.com/xu-language/xudl/sys"
+app #"github.com/ripetap/xudl/app"
+sys #"github.com/ripetap/xudl/sys"
 #os
 
 fn has_smoke_flag() bool {

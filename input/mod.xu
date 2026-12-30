@@ -1,8 +1,8 @@
-@"github.com/xu-language/xudl/input"
+@"github.com/ripetap/xudl/input"
 
-be #"github.com/xu-language/xudl/backend"
-core #"github.com/xu-language/xudl/core"
-events #"github.com/xu-language/xudl/events"
+be #"github.com/ripetap/xudl/backend"
+core #"github.com/ripetap/xudl/core"
+events #"github.com/ripetap/xudl/events"
 
 pub struct GamepadState {
     pub id int

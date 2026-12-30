@@ -1,8 +1,8 @@
-@"github.com/xu-language/xudl/app"
+@"github.com/ripetap/xudl/app"
 
-be #"github.com/xu-language/xudl/backend"
-core #"github.com/xu-language/xudl/core"
-win #"github.com/xu-language/xudl/window"
+be #"github.com/ripetap/xudl/backend"
+core #"github.com/ripetap/xudl/core"
+win #"github.com/ripetap/xudl/window"
 
 pub fn is_main_thread() bool {
     << be.be_is_main_thread()

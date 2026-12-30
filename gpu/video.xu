@@ -1,4 +1,4 @@
-@"github.com/xu-language/xudl/gpu"
+@"github.com/ripetap/xudl/gpu"
 
 // Video plane descriptors, 3D LUT helpers, and headless compute capability
 // probing built directly on Xu stdlib #gpu and #gpu/video.

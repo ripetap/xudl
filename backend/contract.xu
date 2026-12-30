@@ -1,4 +1,4 @@
-@"github.com/xu-language/xudl/backend"
+@"github.com/ripetap/xudl/backend"
 
 // Shared constants & cross-platform descriptor contracts for xudl OS extensions
 // (input peripherals, system utilities, audio device enumeration, main-thread check).

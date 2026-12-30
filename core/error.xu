@@ -1,9 +1,9 @@
-@"github.com/xu-language/xudl/core"
+@"github.com/ripetap/xudl/core"
 
 #errors
 #ffi
 
-const SLOT_ERR_KEY = "github.com/xu-language/xudl/core/error"
+const SLOT_ERR_KEY = "github.com/ripetap/xudl/core/error"
 const ERR_CAP = 1024
 const ERR_OFF_LEN = 0
 const ERR_OFF_BYTES = 8

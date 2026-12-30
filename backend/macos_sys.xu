@@ -1,10 +1,10 @@
-@"github.com/xu-language/xudl/backend"
+@"github.com/ripetap/xudl/backend"
 $macos
 
-core #"github.com/xu-language/xudl/core"
+core #"github.com/ripetap/xudl/core"
 #ffi
 
-const MACOS_SYS_SLOT = "github.com/xu-language/xudl/backend/macos/sys"
+const MACOS_SYS_SLOT = "github.com/ripetap/xudl/backend/macos/sys"
 
 // SB_INIT: 0 = uninit, 1 = initializing, 2 = ready, -1 = unavailable
 const SB_INIT = 0

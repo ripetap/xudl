@@ -1,8 +1,8 @@
 @main
 
 std_gpu #gpu
-xgpu #"github.com/xu-language/xudl/gpu"
-xwin #"github.com/xu-language/xudl/window"
+xgpu #"github.com/ripetap/xudl/gpu"
+xwin #"github.com/ripetap/xudl/window"
 #errors
 
 fn str_to_u8(s string) []u8 {

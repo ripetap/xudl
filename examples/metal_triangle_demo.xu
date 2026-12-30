@@ -1,10 +1,10 @@
 @main
 
 std_gpu #gpu
-core #"github.com/xu-language/xudl/core"
-events #"github.com/xu-language/xudl/events"
-xgpu #"github.com/xu-language/xudl/gpu"
-xwin #"github.com/xu-language/xudl/window"
+core #"github.com/ripetap/xudl/core"
+events #"github.com/ripetap/xudl/events"
+xgpu #"github.com/ripetap/xudl/gpu"
+xwin #"github.com/ripetap/xudl/window"
 #os
 
 fn has_smoke_flag() bool {

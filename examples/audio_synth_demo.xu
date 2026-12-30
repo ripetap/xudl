@@ -1,7 +1,7 @@
 @main
 
-audio #"github.com/xu-language/xudl/audio"
-core #"github.com/xu-language/xudl/core"
+audio #"github.com/ripetap/xudl/audio"
+core #"github.com/ripetap/xudl/core"
 #math
 #os
 

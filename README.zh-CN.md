@@ -2,7 +2,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-`xudl`（`github.com/xu-language/xudl`）是基于 **Plan B** 架构的轻量级纯 Xu 平台扩展层，直接复用 Xu 标准库 `#internal/platform` 驱动：
+`xudl`（`github.com/ripetap/xudl`）是基于 **Plan B** 架构的轻量级纯 Xu 平台扩展层，直接复用 Xu 标准库 `#internal/platform` 驱动：
 
 - **核心能力委托给 `xu` 标准库（`#window`、`#audio/stream`、`#gpu`、`#gpu/layout`、`#gpu/video`）**：零重复底层驱动代码、零 `libSDL3` 依赖、零 C/ObjC 源码文件。
 - **`xudl` 独有系统扩展（`backend/*_ext.xu`）**：`input`（手柄轮询与震动）、`sys`（显示器、电源/电池、系统主题、区域语言、原生弹窗/文件对话框、打开 URL）、`audio.list_devices()` 与 `app.is_main_thread()`。
